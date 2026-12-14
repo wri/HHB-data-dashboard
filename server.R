@@ -125,8 +125,9 @@ server <- function(input, output, session) {
 
   # Titles above the map(s). (The map widgets themselves live in ui.R and are
   # never rebuilt - see the note there.)
-  output$explorer_title1 <- renderUI(tags$strong(var_label(if (is_split()) "edf_dE" else single_var(), tr)))
-  output$explorer_title2 <- renderUI(tags$strong(var_label("edf_dT", tr)))
+  map_title <- function(column) tags$div(tags$strong(var_label(column, tr)), var_info(column, tr))
+  output$explorer_title1 <- renderUI(map_title(if (is_split()) "edf_dE" else single_var()))
+  output$explorer_title2 <- renderUI(map_title("edf_dT"))
 
   # Left (or only) map.
   output$explorer_map <- renderLeaflet({
@@ -176,20 +177,15 @@ server <- function(input, output, session) {
     title <- if (is_split()) tr("legend_split_title") else var_label(single_var(), tr)
 
     range_values <- range(values, na.rm = TRUE)
-    colors <- risk_colors(variable, values)(seq(range_values[1], range_values[2], length.out = 8))
-    tick_values <- seq(range_values[1], range_values[2], length.out = 5)
     # Split view: one line per map (both share this scale).
     marker_columns <- if (is_split()) c("edf_dE", "edf_dT") else single_var()
 
     tags$div(
       style = "max-width: 480px; flex-shrink: 0; margin-top: 4px;",
       tags$div(class = "small fw-bold", title),
-      tags$div(class = "legend-bar",
-               style = sprintf("height: 12px; border-radius: 2px; background: linear-gradient(to right, %s);",
-                               paste(colors, collapse = ", ")),
-               lapply(marker_columns, function(column) value_marker(variable, range_values, column))),
-      tags$div(class = "d-flex justify-content-between small text-muted",
-               lapply(tick_values, function(x) tags$span(format_value(variable, x, lang))))
+      class_legend(class_colors(variable), break_labels(variable, values, lang, units = "all"),
+                   lapply(marker_columns, function(column) value_marker(variable, range_values, column)),
+                   height = 12, label_class = "small text-muted")
     )
   })
 
@@ -301,13 +297,71 @@ server <- function(input, output, session) {
     }
   })
 
+  # ---- Hover linking between the maps and the curve chart. Hovering never
+  # changes the clicked selection.
+  #   barrio on a map  -> the curve of its health polygon is highlighted
+  #   curve on a chart -> that health polygon is outlined on the maps
+  # (The health polygon itself is outlined, not barrios: a few polygons are not
+  # the majority polygon of any barrio.)
+  city_curves <- reactive({
+    req(input$city, input$age_group)
+    curves_df |> filter(city == input$city, age_group == input$age_group)
+  })
+
+  # Health polygon whose curve is under the mouse on the chart, or NULL.
+  # Shiny resets input$curve_hover to NULL every time the chart is redrawn
+  # (which highlighting does), so NULL is ignored here; leaving the chart is
+  # reported separately by the script in ui.R (input$curve_leave).
+  curve_hover_id <- reactiveVal(NULL)
+  observeEvent(input$curve_hover, {
+    near <- nearPoints(city_curves() |> filter(L2_5LOCALID != "city"), input$curve_hover,
+                       xvar = "temperature", yvar = "rr", threshold = 8, maxpoints = 1)
+    curve_hover_id(if (nrow(near) == 1) near$L2_5LOCALID else NULL)
+  })
+  observeEvent(input$curve_leave, curve_hover_id(NULL))
+  observeEvent(filtered_data(), curve_hover_id(NULL))
+
+  # The curve to highlight for whatever is hovered (chart first, then map).
+  hovered_zone_id <- debounce(reactive({
+    if (!is.null(curve_hover_id())) return(curve_hover_id())
+    barrios <- city_barrios()
+    zone <- barrios$majority_health_id[match(hovered_barrio_id(), barrios$barrio_id)]
+    if (length(zone) == 1 && !is.na(zone)) as.character(zone) else NULL
+  }), 100)
+
+  # Its name in the chart legend: the hovered barrio, or (when hovering a
+  # curve) the barrios that take their data from that health polygon.
+  hovered_name <- function(zone) {
+    barrios <- city_barrios()
+    if (is.null(curve_hover_id())) {
+      name <- barrios$barrio_name[match(hovered_barrio_id(), barrios$barrio_id)]
+      if (length(name) == 1 && !is.na(name)) return(name)
+    }
+    names <- barrios$barrio_name[which(barrios$majority_health_id == zone)]
+    if (length(names) == 0) return(tr("curve_hovered_area"))
+    paste0(paste(utils::head(names, 3), collapse = ", "), if (length(names) > 3) ", …" else "")
+  }
+
+  # Outline the health polygon of the hovered curve on every map.
+  observe({
+    zone <- curve_hover_id()
+    area <- if (is.null(zone)) NULL else filtered_data() |> filter(L2_5LOCALID == zone)
+    for (id in c("explorer_map", "explorer_map2", names(mini_map_ids))) {
+      proxy <- leafletProxy(id) |> clearGroup("curve_hover")
+      if (!is.null(area) && nrow(area) > 0) {
+        main <- id %in% c("explorer_map", "explorer_map2")
+        proxy |> add_highlight_outline(area, group = "curve_hover", weight = if (main) 2.5 else 2,
+                                       pane = if (main) "pane_highlight" else "overlayPane")
+      }
+    }
+  })
+
   # ---- Relative-risk curves (data/curves.csv.gz - see archive/curves/README.md)
   # Light grey = every health polygon in the city / age group, dark grey = the
   # city-average curve, blue + shaded 95% interval = the selected polygon.
   city_curve_color <- "#404040"   # dark grey
   output$rr_curve <- renderPlot({
-    req(input$city, input$age_group)
-    curves <- curves_df |> filter(city == input$city, age_group == input$age_group)
+    curves <- city_curves()
     req(nrow(curves) > 0)
 
     polygon_curves <- curves |> filter(L2_5LOCALID != "city")
@@ -333,6 +387,16 @@ server <- function(input, output, session) {
                  label.padding = unit(0.1, "lines"), vjust = reference_temps$label_row, hjust = 0.5) +
       geom_line(color = "grey70", alpha = 0.5, linewidth = 0.3) +
       geom_line(data = city_curve, color = city_curve_color, linewidth = 1.2)
+
+    # The hovered curve: thinner than the selected one, with a dark casing like
+    # the outline on the maps.
+    hovered_id <- hovered_zone_id()
+    if (!is.null(hovered_id) && !identical(hovered_id, selected_id)) {
+      hovered_curve <- polygon_curves |> filter(L2_5LOCALID == hovered_id)
+      p <- p +
+        geom_line(data = hovered_curve, color = highlight_casing, linewidth = 1.9) +
+        geom_line(data = hovered_curve, color = highlight_color, linewidth = 1)
+    }
 
     # The selected curve is added last so it sits on top of everything.
     if (length(selected_id) == 1) {
@@ -381,9 +445,17 @@ server <- function(input, output, session) {
         legend_item(scales::alpha(highlight_color, 0.25), 10, tr("curve_ci"))
       )
     }
+    hovered_item <- NULL
+    zone <- hovered_zone_id()
+    if (!is.null(zone) && !identical(zone, as.character(selected_zone_id()))) {
+      swatch <- sprintf("%s; border-top: 1px solid %s; border-bottom: 1px solid %s",
+                        highlight_color, highlight_casing, highlight_casing)
+      hovered_item <- legend_item(swatch, 4, tags$em(hovered_name(zone)))
+    }
     tags$div(
       class = "small",
       selected_items,
+      hovered_item,
       legend_item(city_curve_color, 3, tr("curve_city_average")),
       legend_item("#b3b3b3", 1, tr("curve_neighborhoods"))
     )
@@ -467,27 +539,19 @@ server <- function(input, output, session) {
                     mini_map_imperv = "perc_imperv", mini_map_tree = "perc_tree",
                     mini_map_informal = "perc_informal", mini_map_density = "population_density")
 
-  # A small horizontal legend shown BELOW each map. Values run low -> high from
-  # left to right; the darkest colour is always the highest-risk end (so for
-  # tree cover the dark end is on the left, at the low values).
+  # A small horizontal legend shown BELOW each map: 5 classes, values low ->
+  # high from left to right (see the colour notes in global.R).
   mini_legend <- function(variable, values) {
     range_values <- NULL
     if (variable %in% categorical_vars) {
-      colors <- risk_colors(variable)(deprivation_levels)   # low -> high
-      stops <- paste(sprintf("%s %d%% %d%%", colors, (0:4) * 20, (1:5) * 20), collapse = ", ")
-      low_label <- deprivation_label(1, tr); high_label <- deprivation_label(5, tr)
+      labels <- c(deprivation_label(1, tr), deprivation_label(5, tr))
     } else {
       range_values <- range(values, na.rm = TRUE)
-      steps <- seq(range_values[1], range_values[2], length.out = 6)
-      stops <- paste(risk_colors(variable, values)(steps), collapse = ", ")
-      low_label <- format_value(variable, steps[1], lang); high_label <- format_value(variable, steps[6], lang)
+      labels <- break_labels(variable, values, lang, units = "none")   # unit is in the card title
     }
     tags$div(
-      class = "small", style = "flex-shrink: 0; padding: 0 0 1px;",
-      tags$div(class = "legend-bar",
-               style = sprintf("height: 10px; border-radius: 2px; background: linear-gradient(to right, %s);", stops),
-               value_marker(variable, range_values)),
-      tags$div(class = "d-flex justify-content-between text-muted", style = "line-height: 1.1;", tags$span(low_label), tags$span(high_label))
+      class = "mini-legend", style = "flex-shrink: 0; padding: 0 0 1px;",
+      class_legend(class_colors(variable), labels, value_marker(variable, range_values))
     )
   }
 
@@ -517,6 +581,7 @@ server <- function(input, output, session) {
           var map = this;
           var bounds = [[b[1], b[0]], [b[3], b[2]]];
           function refit() {
+            if (!map._mapPane) return;   // this map was replaced by a redraw
             map.invalidateSize(false);
             map.fitBounds(bounds, {animate: false});
             if (map._afterRefit) map._afterRefit();   // linked zoom: re-apply the main map's zoom
@@ -655,21 +720,11 @@ server <- function(input, output, session) {
       if (id == "barrio_outlines") return(NULL)   # outlines have no colour scale
 
       if (id %in% categorical_vars) {
-        colors <- layer_colors(id, NULL)(deprivation_levels)
-        stops <- paste(sprintf("%s %d%% %d%%", colors, (0:4) * 20, (1:5) * 20), collapse = ", ")
-        low_label <- deprivation_label(1, tr); high_label <- deprivation_label(5, tr)
+        labels <- c(deprivation_label(1, tr), deprivation_label(5, tr))
       } else {
-        values <- health[[id]]
-        range_values <- range(values, na.rm = TRUE)
-        steps <- seq(range_values[1], range_values[2], length.out = 6)
-        stops <- paste(layer_colors(id, values)(steps), collapse = ", ")
-        low_label <- format_value(id, steps[1], lang); high_label <- format_value(id, steps[6], lang)
+        labels <- break_labels(id, health[[id]], lang)
       }
-      tags$div(
-        class = "dx-key",
-        tags$div(style = sprintf("height: 8px; border-radius: 4px; background: linear-gradient(to right, %s);", stops)),
-        tags$div(class = "d-flex justify-content-between text-muted", tags$span(low_label), tags$span(high_label))
-      )
+      tags$div(class = "dx-key", class_legend(class_colors(id), labels, height = 8))
     }
 
     rows <- lapply(order, function(id) {
@@ -678,6 +733,7 @@ server <- function(input, output, session) {
         tags$span(class = "dx-handle", title = tr("dx_drag"), "⠿"),
         tags$div(class = "dx-name", title = layer_label(id),
                  checkboxInput(paste0("show_", id), layer_label(id), value = isTRUE(show[[id]]))),
+        if (id != "barrio_outlines") var_info(id, tr),
         if (id != "barrio_outlines") actionLink(paste0("hist_", id), icon("chart-column"), class = "dx-hist", title = tr("dx_hist_tooltip")),
         tags$span(class = "dx-toggle", title = tr("dx_toggle_tooltip"),
                   onclick = "this.closest('.dx-row').classList.toggle('open')", "▸"),
@@ -706,12 +762,12 @@ server <- function(input, output, session) {
 
     if (variable %in% categorical_vars) {
       counts <- as.data.frame(table(values), stringsAsFactors = FALSE)
-      p <- ggplot(counts, aes(x = values, y = Freq)) + geom_col(fill = "#8c2981") +
+      p <- ggplot(counts, aes(x = values, y = Freq)) + geom_col(fill = var_palette(variable)[4]) +
         scale_x_discrete(labels = function(x) deprivation_label(x, tr)) +
         labs(x = NULL, y = tr("hist_y"))
     } else {
       p <- ggplot(data.frame(x = values), aes(x = x)) +
-        geom_histogram(bins = 20, fill = "#8c2981", color = "white", na.rm = TRUE) +
+        geom_histogram(bins = 20, fill = var_palette(variable)[4], color = "white", na.rm = TRUE) +
         scale_x_continuous(labels = function(x) format_value(variable, x, lang)) +
         labs(x = NULL, y = tr("hist_y"))
     }

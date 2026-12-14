@@ -56,6 +56,9 @@ make_tr <- function(lang) {
   }
 }
 
+# Is there any English text for this key?
+has_text <- function(key) any(!is.na(texts$english[texts$key == key]))
+
 # Long text: a blank line in the spreadsheet cell starts a new paragraph.
 text_paragraphs <- function(text) {
   paragraphs <- trimws(strsplit(text, "\\n\\s*\\n")[[1]])
@@ -69,7 +72,7 @@ number_marks <- function(lang) {
 # A fixed number of decimals.
 format_num <- function(x, digits, lang) {
   marks <- number_marks(lang)
-  formatC(round(x, digits), format = "f", digits = digits, big.mark = marks$big, decimal.mark = marks$decimal)
+  formatC(round(x, digits) + 0, format = "f", digits = digits, big.mark = marks$big, decimal.mark = marks$decimal)
 }
 # 3 significant figures (e.g. 0.123, 12.3, 123).
 format_signif <- function(x, lang) {
@@ -158,25 +161,93 @@ format_value <- function(variable, x, lang) {
 # Category (not number) columns need a different color scale.
 categorical_vars <- c("deprivation_group")
 
-# ---- Risk direction and colours ---------------------------------------
-# Every map is about drivers of heat-related mortality, so the HIGH-RISK end
-# of every scale gets the darkest colour and sits at the TOP of the legend.
-# For most variables a high value is high risk. Variables where a LOW value
-# is high risk go in this list (their scale is flipped):
-flipped_vars <- c("perc_tree",           # less tree cover = higher risk
-                  "deprivation_group")   # lower social inclusion = higher risk
+# ---- Colours -----------------------------------------------------------
+# Each variable family has its own palette of 5 classes, listed light -> dark.
+# Darkest means highest risk, with two exceptions to read carefully:
+#   perc_tree          darkest green = MOST trees (green reads that way)
+#   deprivation_group  darkest = LOWEST social inclusion (highest risk)
+palettes <- list(
+  edf        = rev(viridisLite::magma(5)),   # health outcomes
+  heat       = c("#fef0d9", "#fdcc8a", "#fc8d59", "#e34a33", "#b30000"),   # temperature
+  inclusion  = c("#f2f0f7", "#cbc9e2", "#9e9ac8", "#756bb1", "#54278f"),   # social inclusion, informal settlement
+  density    = c("#fde0ef", "#f1b6da", "#de77ae", "#c51b7d", "#8e0152"),   # population density
+  impervious = c("#f0f0f0", "#cccccc", "#969696", "#636363", "#252525"),
+  trees      = c("#edf8e9", "#bae4b3", "#74c476", "#31a354", "#006d2c")
+)
 
-# Colour function for a variable (darkest = highest risk).
+var_palette <- function(variable) {
+  family <- switch(variable,
+    mean_temp = , rr99 = "heat",
+    deprivation_group = , perc_informal = "inclusion",
+    population_density = "density",
+    perc_imperv = "impervious",
+    perc_tree = "trees",
+    "edf")
+  palettes[[family]]
+}
+
+# Numeric variables are split into 5 equal intervals from the lowest to the
+# highest value. Returns the 6 break values.
+class_breaks <- function(values) {
+  range_values <- range(values, na.rm = TRUE)
+  # every area has the same value: widen very slightly so there are 5 classes
+  if (diff(range_values) == 0) range_values <- range_values + c(0, max(abs(range_values[1]), 1) * 1e-6)
+  seq(range_values[1], range_values[2], length.out = 6)
+}
+
+# The 5 class colours in legend order (lowest value on the left).
+class_colors <- function(variable) {
+  # social inclusion: level 1 (highest risk) gets the darkest colour
+  if (variable %in% categorical_vars) rev(var_palette(variable)) else var_palette(variable)
+}
+
+# Colour function for a variable.
 risk_colors <- function(variable, values = NULL) {
   if (variable %in% categorical_vars) {
-    # Social inclusion index: level 1 (lowest inclusion) is the highest-risk
-    # end, so it gets the darkest colour and "5-Very high" the lightest.
-    colorFactor(viridisLite::magma(5), levels = deprivation_levels, na.color = "#cccccc")
+    colorFactor(class_colors(variable), levels = deprivation_levels, na.color = "#cccccc")
   } else {
-    # magma runs dark -> light as values increase, so reverse it unless flipped
-    colorNumeric("magma", domain = values, reverse = !(variable %in% flipped_vars), na.color = "#cccccc")
+    colorBin(class_colors(variable), domain = values, bins = class_breaks(values), na.color = "#cccccc")
   }
+}
+
+# A legend bar of 5 equal blocks with labels underneath. 6 labels are placed
+# on the block edges (the break values); 2 labels sit at the two ends.
+# `...` is anything drawn on the bar (the selected-value marker).
+class_legend <- function(colors, labels, ..., height = 10, label_class = "text-muted") {
+  stops <- paste(sprintf("%s %d%% %d%%", colors, (0:4) * 20, (1:5) * 20), collapse = ", ")
+  positions <- seq(0, 100, length.out = length(labels))
+  shifts <- c(0, rep(-50, length(labels) - 2), -100)   # keep the end labels inside the bar
+  tags$div(
+    tags$div(class = "legend-bar",
+             style = sprintf("height: %dpx; border-radius: 2px; background: linear-gradient(to right, %s);", height, stops),
+             ...),
+    tags$div(class = paste("legend-labels", label_class),
+             Map(function(label, position, shift) {
+               tags$span(style = sprintf("left: %g%%; transform: translateX(%d%%);", position, shift), label)
+             }, labels, positions, shifts))
+  )
+}
+
+# Labels for the 6 breaks. units = "all", "last" (only the last label) or "none".
+break_labels <- function(variable, values, lang, units = "last") {
+  breaks <- class_breaks(values)
+  labels <- vapply(breaks, function(x) format_value(variable, x, lang), "")
+  strip <- switch(units, all = integer(0), last = 1:5, none = 1:6)
+  labels[strip] <- sub("(%|°C|/ha)$", "", labels[strip])
+  labels
 }
 
 # Column name -> friendly label (e.g. "edf" -> "Excess death fraction (EDF)").
 var_label <- function(column_name, tr) tr(paste0("var_", column_name))
+
+# The (i) button that opens a short definition. `text_key` is a spreadsheet key.
+info_button <- function(title, text_key, tr) {
+  bslib::popover(
+    tags$button(type = "button", class = "info-btn", `aria-label` = paste(tr("info_button_label"), title),
+                icon("circle-info")),
+    tr(text_key),
+    title = title
+  )
+}
+# The same, for a variable (text key "info_<column name>").
+var_info <- function(column_name, tr) info_button(var_label(column_name, tr), paste0("info_", column_name), tr)
