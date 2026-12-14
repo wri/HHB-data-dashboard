@@ -163,8 +163,9 @@ categorical_vars <- c("deprivation_group")
 
 # ---- Colours -----------------------------------------------------------
 # Each variable family has its own palette of 5 classes, listed light -> dark.
-# On every map the darkest colour means the highest risk. For variables where
-# HIGH values are protective (flipped_vars) that is the LOW end of the scale.
+# Darker always means a higher value. Legend bars are laid out so that HIGHER
+# RISK IS ON THE RIGHT: for variables where high values are protective
+# (flipped_vars) the bar therefore runs from high (left) to low (right).
 palettes <- list(
   edf        = rev(viridisLite::magma(5)),   # health outcomes
   heat       = c("#fef0d9", "#fdcc8a", "#fc8d59", "#e34a33", "#b30000"),   # temperature
@@ -199,24 +200,21 @@ class_breaks <- function(values) {
 flipped_vars <- c("perc_tree",           # less tree cover = higher risk
                   "deprivation_group")   # lower social inclusion = higher risk
 
-# The 5 class colours in legend order (lowest value on the left).
-class_colors <- function(variable) {
-  if (variable %in% flipped_vars) rev(var_palette(variable)) else var_palette(variable)
-}
-
 # Colour function for a variable.
 risk_colors <- function(variable, values = NULL) {
   if (variable %in% categorical_vars) {
-    colorFactor(class_colors(variable), levels = deprivation_levels, na.color = "#cccccc")
+    colorFactor(var_palette(variable), levels = deprivation_levels, na.color = "#cccccc")
   } else {
-    colorBin(class_colors(variable), domain = values, bins = class_breaks(values), na.color = "#cccccc")
+    colorBin(var_palette(variable), domain = values, bins = class_breaks(values), na.color = "#cccccc")
   }
 }
 
 # A legend bar of 5 equal blocks with labels underneath. 6 labels are placed
 # on the block edges (the break values); 2 labels sit at the two ends.
+# `colors` and `labels` are given low -> high; `reverse` draws them high -> low.
 # `...` is anything drawn on the bar (the selected-value marker).
-class_legend <- function(colors, labels, ..., height = 10, label_class = "text-muted") {
+class_legend <- function(colors, labels, ..., height = 10, label_class = "text-muted", reverse = FALSE) {
+  if (reverse) { colors <- rev(colors); labels <- rev(labels) }
   stops <- paste(sprintf("%s %d%% %d%%", colors, (0:4) * 20, (1:5) * 20), collapse = ", ")
   positions <- seq(0, 100, length.out = length(labels))
   shifts <- c(0, rep(-50, length(labels) - 2), -100)   # keep the end labels inside the bar

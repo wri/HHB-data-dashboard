@@ -164,6 +164,7 @@ server <- function(input, output, session) {
       position <- if (diff(range_values) == 0) 0.5 else (value - range_values[1]) / diff(range_values)
       value_text <- format_value(variable, value, lang)
     }
+    if (variable %in% flipped_vars) position <- 1 - position   # bar runs high -> low
     tags$span(class = "legend-marker", title = paste0(var_label(column, tr), ": ", value_text),
               style = sprintf("left: %.2f%%; background: %s;", 100 * min(max(position, 0), 1), highlight_color))
   }
@@ -183,7 +184,7 @@ server <- function(input, output, session) {
     tags$div(
       style = "max-width: 480px; flex-shrink: 0; margin-top: 4px;",
       tags$div(class = "small fw-bold", title),
-      class_legend(class_colors(variable), break_labels(variable, values, lang, units = "all"),
+      class_legend(var_palette(variable), break_labels(variable, values, lang, units = "all"),
                    lapply(marker_columns, function(column) value_marker(variable, range_values, column)),
                    height = 12, label_class = "small text-muted")
     )
@@ -539,8 +540,8 @@ server <- function(input, output, session) {
                     mini_map_imperv = "perc_imperv", mini_map_tree = "perc_tree",
                     mini_map_informal = "perc_informal", mini_map_density = "population_density")
 
-  # A small horizontal legend shown BELOW each map: 5 classes, values low ->
-  # high from left to right (see the colour notes in global.R).
+  # A small horizontal legend shown BELOW each map: 5 classes, higher risk on
+  # the right (see the colour notes in global.R).
   mini_legend <- function(variable, values) {
     range_values <- NULL
     if (variable %in% categorical_vars) {
@@ -551,7 +552,8 @@ server <- function(input, output, session) {
     }
     tags$div(
       class = "mini-legend", style = "flex-shrink: 0; padding: 0 0 1px;",
-      class_legend(class_colors(variable), labels, value_marker(variable, range_values))
+      class_legend(var_palette(variable), labels, value_marker(variable, range_values),
+                   reverse = variable %in% flipped_vars)
     )
   }
 
@@ -724,7 +726,7 @@ server <- function(input, output, session) {
       } else {
         labels <- break_labels(id, health[[id]], lang)
       }
-      tags$div(class = "dx-key", class_legend(class_colors(id), labels, height = 8))
+      tags$div(class = "dx-key", class_legend(var_palette(id), labels, height = 8, reverse = id %in% flipped_vars))
     }
 
     rows <- lapply(order, function(id) {
