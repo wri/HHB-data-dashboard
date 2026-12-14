@@ -163,13 +163,13 @@ categorical_vars <- c("deprivation_group")
 
 # ---- Colours -----------------------------------------------------------
 # Each variable family has its own palette of 5 classes, listed light -> dark.
-# Darkest means highest risk, with two exceptions to read carefully:
-#   perc_tree          darkest green = MOST trees (green reads that way)
-#   deprivation_group  darkest = LOWEST social inclusion (highest risk)
+# On every map the darkest colour means the highest risk. For variables where
+# HIGH values are protective (flipped_vars) that is the LOW end of the scale.
 palettes <- list(
   edf        = rev(viridisLite::magma(5)),   # health outcomes
   heat       = c("#fef0d9", "#fdcc8a", "#fc8d59", "#e34a33", "#b30000"),   # temperature
-  inclusion  = c("#f2f0f7", "#cbc9e2", "#9e9ac8", "#756bb1", "#54278f"),   # social inclusion, informal settlement
+  inclusion  = c("#eff3ff", "#bdd7e7", "#6baed6", "#3182bd", "#08519c"),   # social inclusion
+  informal   = c("#f2f0f7", "#cbc9e2", "#9e9ac8", "#756bb1", "#54278f"),   # informal settlement
   density    = c("#fde0ef", "#f1b6da", "#de77ae", "#c51b7d", "#8e0152"),   # population density
   impervious = c("#f0f0f0", "#cccccc", "#969696", "#636363", "#252525"),
   trees      = c("#edf8e9", "#bae4b3", "#74c476", "#31a354", "#006d2c")
@@ -178,7 +178,8 @@ palettes <- list(
 var_palette <- function(variable) {
   family <- switch(variable,
     mean_temp = , rr99 = "heat",
-    deprivation_group = , perc_informal = "inclusion",
+    deprivation_group = "inclusion",
+    perc_informal = "informal",
     population_density = "density",
     perc_imperv = "impervious",
     perc_tree = "trees",
@@ -195,10 +196,12 @@ class_breaks <- function(values) {
   seq(range_values[1], range_values[2], length.out = 6)
 }
 
+flipped_vars <- c("perc_tree",           # less tree cover = higher risk
+                  "deprivation_group")   # lower social inclusion = higher risk
+
 # The 5 class colours in legend order (lowest value on the left).
 class_colors <- function(variable) {
-  # social inclusion: level 1 (highest risk) gets the darkest colour
-  if (variable %in% categorical_vars) rev(var_palette(variable)) else var_palette(variable)
+  if (variable %in% flipped_vars) rev(var_palette(variable)) else var_palette(variable)
 }
 
 # Colour function for a variable.

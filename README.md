@@ -47,11 +47,14 @@ Set in `global.R` (`palettes`, `var_palette()`, `class_breaks()`).
 |---|---|---|
 | EDF maps | magma | highest risk |
 | Temperature, relative risk | orange-red | highest |
-| Social inclusion | purple | lowest inclusion |
+| Social inclusion | blue | lowest inclusion |
 | Informal settlement | purple | highest |
 | Population density | pink | highest |
 | Impervious surface | grey | most impervious |
-| Tree cover | green | **most trees** (the exception: darkest is the lower-risk end) |
+| Tree cover | green | fewest trees |
+
+Darkest always means highest risk. Social inclusion and tree cover are
+protective, so their scales run the other way (`flipped_vars`).
 
 Numeric legends have 5 equal intervals from the lowest to the highest value for
 the city and age group shown, so the class edges change with the selection.
