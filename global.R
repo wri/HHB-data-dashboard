@@ -95,6 +95,10 @@ health_sf  <- st_transform(app_data$health, 4326)   # health polygons (one row p
 # inclusive (lowest risk), 1 = least inclusive (highest risk).
 # Stored as "1".."5"; the words shown ("1-Very low" ...) come from the
 # spreadsheet (social_inclusion_1 ... social_inclusion_5).
+# Tree cover is shown as its inverse, so that darker / higher means higher risk
+# like the other variables.
+health_sf$perc_no_tree <- 100 - health_sf$perc_tree
+
 deprivation_levels <- as.character(1:5)
 health_sf$deprivation_group <- factor(health_sf$deprivation_group, levels = 1:5, labels = deprivation_levels)
 deprivation_label <- function(level, tr) vapply(as.character(level), function(x) tr(paste0("social_inclusion_", x)), "", USE.NAMES = FALSE)
@@ -121,7 +125,7 @@ age_group_label <- function(group, tr) ifelse(group == "all", tr("age_all"), gro
 
 # Every health-data variable; each becomes a layer in the Data Explorer.
 layer_vars <- c("edf", "edf_disparity", "edf_dT", "edf_dE", "mean_temp", "rr99",
-                "population_density", "perc_informal", "perc_imperv", "perc_tree",
+                "population_density", "perc_informal", "perc_imperv", "perc_no_tree",
                 "deprivation_group")
 
 # Highlight colour for the hovered / selected barrio and the selected curve.
@@ -152,7 +156,7 @@ format_value <- function(variable, x, lang) {
   if (variable == "population_density") return(paste0(format_num(x, 0, lang), "/ha"))   # whole people
   unit <- switch(variable,
     mean_temp = "°C",
-    perc_imperv = , perc_tree = , perc_informal = "%",
+    perc_imperv = , perc_no_tree = , perc_informal = "%",
     population_density = "/ha",
     "")
   paste0(format_signif(x, lang), unit)
@@ -163,9 +167,9 @@ categorical_vars <- c("deprivation_group")
 
 # ---- Colours -----------------------------------------------------------
 # Each variable family has its own palette of 5 classes, listed light -> dark.
-# Darker always means a higher value. Legend bars are laid out so that HIGHER
-# RISK IS ON THE RIGHT: for variables where high values are protective
-# (flipped_vars) the bar therefore runs from high (left) to low (right).
+# On every map the darkest colour means the highest risk. For variables where
+# HIGH values are protective (flipped_vars) that is the LOW end of the scale.
+# Legend bars always run low (left) to high (right).
 palettes <- list(
   edf        = rev(viridisLite::magma(5)),   # health outcomes
   heat       = c("#fef0d9", "#fdcc8a", "#fc8d59", "#e34a33", "#b30000"),   # temperature
@@ -183,7 +187,7 @@ var_palette <- function(variable) {
     perc_informal = "informal",
     population_density = "density",
     perc_imperv = "impervious",
-    perc_tree = "trees",
+    perc_no_tree = "trees",
     "edf")
   palettes[[family]]
 }
@@ -197,24 +201,26 @@ class_breaks <- function(values) {
   seq(range_values[1], range_values[2], length.out = 6)
 }
 
-flipped_vars <- c("perc_tree",           # less tree cover = higher risk
-                  "deprivation_group")   # lower social inclusion = higher risk
+flipped_vars <- "deprivation_group"   # lower social inclusion = higher risk
+
+# The 5 class colours in legend order (lowest value on the left).
+class_colors <- function(variable) {
+  if (variable %in% flipped_vars) rev(var_palette(variable)) else var_palette(variable)
+}
 
 # Colour function for a variable.
 risk_colors <- function(variable, values = NULL) {
   if (variable %in% categorical_vars) {
-    colorFactor(var_palette(variable), levels = deprivation_levels, na.color = "#cccccc")
+    colorFactor(class_colors(variable), levels = deprivation_levels, na.color = "#cccccc")
   } else {
-    colorBin(var_palette(variable), domain = values, bins = class_breaks(values), na.color = "#cccccc")
+    colorBin(class_colors(variable), domain = values, bins = class_breaks(values), na.color = "#cccccc")
   }
 }
 
 # A legend bar of 5 equal blocks with labels underneath. 6 labels are placed
 # on the block edges (the break values); 2 labels sit at the two ends.
-# `colors` and `labels` are given low -> high; `reverse` draws them high -> low.
 # `...` is anything drawn on the bar (the selected-value marker).
-class_legend <- function(colors, labels, ..., height = 10, label_class = "text-muted", reverse = FALSE) {
-  if (reverse) { colors <- rev(colors); labels <- rev(labels) }
+class_legend <- function(colors, labels, ..., height = 10, label_class = "text-muted") {
   stops <- paste(sprintf("%s %d%% %d%%", colors, (0:4) * 20, (1:5) * 20), collapse = ", ")
   positions <- seq(0, 100, length.out = length(labels))
   shifts <- c(0, rep(-50, length(labels) - 2), -100)   # keep the end labels inside the bar

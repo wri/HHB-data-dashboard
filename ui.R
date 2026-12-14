@@ -11,7 +11,7 @@
 # The title bar is the dark end of the variable's map palette, and carries the
 # unit for the legend numbers.
 map_units <- c(mean_temp = "°C", population_density = "/ha", perc_informal = "%",
-               perc_imperv = "%", perc_tree = "%")
+               perc_imperv = "%", perc_no_tree = "%")
 mini_map_card <- function(column, output_id, tr) {
   color <- var_palette(column)[if (column == "population_density") 4 else 5]
   card(
@@ -71,7 +71,7 @@ reference_cards <- function(tr) list(
   mini_map_card("population_density", "mini_map_density",     tr),
   mini_map_card("perc_informal",      "mini_map_informal",    tr),
   mini_map_card("perc_imperv",        "mini_map_imperv",      tr),
-  mini_map_card("perc_tree",          "mini_map_tree",        tr)
+  mini_map_card("perc_no_tree",       "mini_map_tree",        tr)
 )
 
 # Top row = city / age-group controls, the curve, and the stats box; bottom

@@ -45,16 +45,17 @@ Set in `global.R` (`palettes`, `var_palette()`, `class_breaks()`).
 
 | Map | Palette | Darkest means |
 |---|---|---|
-| EDF maps | magma | highest value |
-| Temperature, relative risk | orange-red | highest value |
-| Social inclusion | blue | highest inclusion |
-| Informal settlement | purple | highest value |
-| Population density | pink | highest value |
-| Impervious surface | grey | highest value |
-| Tree cover | green | most trees |
+| EDF maps | magma | highest risk |
+| Temperature, relative risk | orange-red | highest |
+| Social inclusion | blue | lowest inclusion |
+| Informal settlement | purple | highest |
+| Population density | pink | highest |
+| Impervious surface | grey | most impervious |
+| Area without tree cover | green | most area without trees |
 
-Every legend bar has higher risk on the right. Social inclusion and tree cover
-are protective (`flipped_vars`), so their bars run from high (left) to low.
+Darkest always means highest risk. Social inclusion is protective, so its
+darkest colour is the lowest level (`flipped_vars`). Legend bars run low to
+high.
 
 Numeric legends have 5 equal intervals from the lowest to the highest value for
 the city and age group shown, so the class edges change with the selection.
@@ -166,6 +167,9 @@ every barrio falls back to the health polygon under the cursor.
   risk is 1 at the 75th percentile (the model's centering point).
 
 ### Display-only steps (`global.R`)
+
+- **Area without tree cover** (`perc_no_tree`) is 100 − `perc_tree`. It is shown
+  instead of tree cover everywhere in the app.
 
 - Health polygons and barrios are reprojected to latitude/longitude
   (EPSG:4326) for the web maps.
