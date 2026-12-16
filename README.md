@@ -51,7 +51,7 @@ Set in `global.R` (`palettes`, `var_palette()`, `class_breaks()`).
 | Informal settlement | purple | highest |
 | Population density | pink | highest |
 | Impervious surface | grey | most impervious |
-| Area without tree cover | green | most area without trees |
+| Area without tree cover | light green to brown | most area without trees |
 
 Darkest always means highest risk. Social inclusion is protective, so its
 darkest colour is the lowest level (`flipped_vars`). Legend bars run low to

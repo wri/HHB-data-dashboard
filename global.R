@@ -177,7 +177,7 @@ palettes <- list(
   informal   = c("#f2f0f7", "#cbc9e2", "#9e9ac8", "#756bb1", "#54278f"),   # informal settlement
   density    = c("#fde0ef", "#f1b6da", "#de77ae", "#c51b7d", "#8e0152"),   # population density
   impervious = c("#f0f0f0", "#cccccc", "#969696", "#636363", "#252525"),
-  trees      = c("#edf8e9", "#bae4b3", "#74c476", "#31a354", "#006d2c")
+  no_trees   = c("#c2e6b0", "#e5e6a3", "#dfc27d", "#bf812d", "#8c510a")    # light green -> brown
 )
 
 var_palette <- function(variable) {
@@ -187,7 +187,7 @@ var_palette <- function(variable) {
     perc_informal = "informal",
     population_density = "density",
     perc_imperv = "impervious",
-    perc_no_tree = "trees",
+    perc_no_tree = "no_trees",
     "edf")
   palettes[[family]]
 }
