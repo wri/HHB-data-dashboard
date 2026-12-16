@@ -35,14 +35,24 @@ language_switch <- function(lang) {
 }
 
 # ---- Heat-Health Mapping tab pieces ------------------------------------------
-map_card <- card(
+map_card <- function(tr) card(
   class = "map-card",
   fill = FALSE,   # let the card grow to fit the maps and legend
   # One map for Total EDF; two side by side for the split view (server.R).
   tags$div(
     id = "explorer_maps",
-    tags$div(uiOutput("explorer_title1"), leafletOutput("explorer_map", height = 480)),
-    tags$div(class = "map2wrap", uiOutput("explorer_title2"), leafletOutput("explorer_map2", height = 480))
+    tags$div(
+      tags$div(class = "map-head",
+        uiOutput("explorer_title1"),
+        # Choices (the city's neighborhoods) are filled in by server.R
+        tags$div(class = "barrio-zoom",
+          selectizeInput("zoom_barrio", NULL, choices = NULL, width = "100%",
+                         options = list(placeholder = tr("zoom_barrio_placeholder"), plugins = list("clear_button"))))
+      ),
+      leafletOutput("explorer_map", height = 480)
+    ),
+    tags$div(class = "map2wrap", tags$div(class = "map-head", uiOutput("explorer_title2")),
+             leafletOutput("explorer_map2", height = 480))
   ),
   uiOutput("explorer_legend")
 )
@@ -95,7 +105,7 @@ vulnerability_panel <- function(tr) {
     ),
     layout_columns(
       col_widths = c(6, 6),
-      map_card,
+      map_card(tr),
       tags$div(class = "ref-grid", reference_cards(tr))
     )
   )
@@ -165,7 +175,7 @@ ui <- function(request) {
       function moveReferenceMaps(source) {
         referenceMapIds.forEach(function(id) {
           var ref = getMap(id);
-          if (!ref || ref._baseZoom === undefined) return;
+          if (!ref || !ref._mapPane || !source._mapPane || ref._baseZoom === undefined) return;
           ref.setView(source.getCenter(), ref._baseZoom + (source.getZoom() - ref._mainBaseZoom), {animate: false});
         });
       }
@@ -179,7 +189,7 @@ ui <- function(request) {
           var busy = false;
           function follow(from, to) {
             from.on('moveend zoomend', function() {
-              if (busy) return;
+              if (busy || !from._mapPane || !to._mapPane) return;   // a redrawn map
               busy = true;
               to.setView(from.getCenter(), from.getZoom(), {animate: false});
               busy = false;
@@ -199,19 +209,21 @@ ui <- function(request) {
         referenceMapIds.forEach(function(id) {
           var ref = getMap(id);
           if (ref && ref._followsMain !== mapA) {
-            // The main map was (re)built and is back at the city view, so put
-            // this reference map back at the city view too before following.
+            // The main map was (re)built. Put this reference map back at the city
+            // view, then apply however far the main map is zoomed in from its own.
             ref._afterRefit = null;
             if (ref._refit) ref._refit();
             ref._followsMain = mapA;
             ref._baseZoom = ref.getZoom();
-            ref._mainBaseZoom = mapA.getZoom();
+            ref._mainBaseZoom = mapA._cityZoom !== undefined ? mapA._cityZoom : mapA.getZoom();
             // If this map refits itself later (e.g. the window is resized), it goes
             // back to the city view; put it back in step with the main map's zoom.
             ref._afterRefit = (function(r, main) { return function() {
+              if (!main._mapPane) return;   // the main map was replaced; relinked shortly
               r._baseZoom = r.getZoom();
               r.setView(main.getCenter(), r._baseZoom + (main.getZoom() - r._mainBaseZoom), {animate: false});
             }; })(ref, mapA);
+            ref._afterRefit();
           }
         });
       }, 500);
@@ -244,6 +256,14 @@ ui <- function(request) {
 
       /* Don't fade the curve chart and its legend while a hover redraws them */
       #rr_curve.recalculating, #rr_legend.recalculating { opacity: 1; }
+
+      /* Map title with the neighborhood search beside it (below it when there
+         isn't room). The two maps share title / map rows, so split maps stay level. */
+      #explorer_maps > div { display: grid; grid-template-rows: subgrid; grid-row: span 2; }
+      .map-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 40px; }
+      .barrio-zoom { flex: 1 1 190px; max-width: 240px; margin-left: auto; font-size: 13px; }
+      .barrio-zoom .shiny-input-container { margin: 0; }
+      .barrio-zoom .selectize-dropdown { z-index: 1100; }   /* above the map buttons */
 
       /* Less padding around the main map's legend */
       .map-card .card-body { gap: 0.15rem; padding-bottom: 0.5rem; }

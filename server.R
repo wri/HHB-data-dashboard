@@ -84,6 +84,13 @@ server <- function(input, output, session) {
     bounds <- st_bbox(health)
     selected <- barrios |> filter(barrio_id %in% isolate(selected_barrio_id()))
 
+    # Keep the zoom and position if the user has zoomed or panned this city's
+    # map. Otherwise fit the city (which also suits the narrower split maps).
+    view <- map_view
+    keep_view <- !is.null(view) && !is.null(home_view) && identical(view$city, isolate(input$city)) &&
+      !identical(view[c("center", "zoom")], home_view[c("center", "zoom")])
+    if (!keep_view) home_view <<- NULL   # recorded again once the new map reports its view
+
     map <- leaflet(health) |>   # giving leaflet the data also sets a sensible starting view
       add_basemaps() |>
       # Highlight outlines get their own pane above the barrio outlines, so a
@@ -108,7 +115,20 @@ server <- function(input, output, session) {
         color = "#222222", weight = 0.8, opacity = 0.9,
         highlightOptions = highlightOptions(weight = 2.5, color = "#000000", bringToFront = TRUE)
       ) |>
-      fitBounds(bounds[["xmin"]], bounds[["ymin"]], bounds[["xmax"]], bounds[["ymax"]])
+      # Tell the page the zoom of the unzoomed city view: the small maps zoom
+      # relative to it
+      htmlwidgets::onRender(
+        "function(el, x, d) {
+           var b = d.bounds;
+           this._cityZoom = d.zoom !== null ? d.zoom : this.getBoundsZoom([[b[1], b[0]], [b[3], b[2]]]);
+         }",
+        data = list(bounds = unname(as.numeric(bounds)), zoom = if (keep_view) home_view$zoom else NA))
+
+    map <- if (keep_view) {
+      map |> setView(view$center$lng, view$center$lat, view$zoom)
+    } else {
+      map |> fitBounds(bounds[["xmin"]], bounds[["ymin"]], bounds[["xmax"]], bounds[["ymax"]])
+    }
 
     # Keep the clicked barrio outlined when the map is rebuilt (e.g. switching
     # to Split view); later clicks swap it via the observer further down.
@@ -117,6 +137,16 @@ server <- function(input, output, session) {
     }
     map
   }
+
+  # Where the main map is looking and for which city, and where it started
+  # before the user moved it (see build_vulnerability_map).
+  map_view <- NULL
+  home_view <- NULL
+  observeEvent(list(input$explorer_map_center, input$explorer_map_zoom), {
+    req(input$explorer_map_center, input$explorer_map_zoom)
+    map_view <<- list(city = input$city, center = input$explorer_map_center, zoom = input$explorer_map_zoom)
+    if (is.null(home_view)) home_view <<- map_view
+  })
 
   is_split <- reactive(identical(input$edf_view, "split"))
 
@@ -214,7 +244,8 @@ server <- function(input, output, session) {
     }
 
     # Clicking the same barrio / health polygon again clears the selection.
-    if (identical(new_zone, selected_zone_id()) && identical(new_barrio, selected_barrio_id())) {
+    same_barrio <- if (is.null(new_barrio)) is.null(selected_barrio_id()) else new_barrio %in% selected_barrio_id()
+    if (identical(new_zone, selected_zone_id()) && same_barrio) {
       new_zone <- NULL
       new_barrio <- NULL
     }
@@ -253,6 +284,44 @@ server <- function(input, output, session) {
     selected_zone_id(NULL)
     selected_barrio_id(NULL)
   })
+
+  # ---- Neighborhood search beside the map title. Choosing one selects it (as a
+  # click does) and zooms to it.
+  observeEvent(input$city, {
+    names <- sort(unique(city_barrios()$barrio_name))
+    updateSelectizeInput(session, "zoom_barrio", choices = c("", names), selected = "")
+  })
+
+  # Name of the selected neighborhood, "" if none.
+  selected_name <- function() {
+    barrios <- city_barrios()
+    name <- barrios$barrio_name[match(selected_barrio_id()[1], barrios$barrio_id)]
+    if (length(name) == 1 && !is.na(name)) name else ""
+  }
+
+  observeEvent(input$zoom_barrio, {
+    name <- input$zoom_barrio
+    if (identical(name, selected_name())) return()   # the box just following a map click
+    if (!nzchar(name)) {   # box cleared
+      selected_zone_id(NULL)
+      selected_barrio_id(NULL)
+      return()
+    }
+    hit <- city_barrios() |> filter(barrio_name == name)
+    req(nrow(hit) > 0)
+    selected_zone_id(hit$majority_health_id[1])
+    selected_barrio_id(hit$barrio_id)
+    bounds <- st_bbox(hit)
+    # the second split map and the small maps follow this one
+    leafletProxy("explorer_map") |>
+      fitBounds(bounds[["xmin"]], bounds[["ymin"]], bounds[["xmax"]], bounds[["ymax"]], options = list(maxZoom = 15))
+  }, ignoreInit = TRUE)
+
+  # Show a clicked neighborhood in the search box, and empty it when cleared.
+  observeEvent(selected_barrio_id(), {
+    name <- selected_name()
+    if (!identical(name, input$zoom_barrio)) updateSelectizeInput(session, "zoom_barrio", selected = name)
+  }, ignoreNULL = FALSE, ignoreInit = TRUE)
 
   # The barrio to outline on the small maps: the clicked one, which stays put
   # until another barrio is clicked or the selection is cleared. With nothing
@@ -437,7 +506,7 @@ server <- function(input, output, session) {
     selected_items <- NULL
     if (!is.null(selected_zone_id())) {
       barrios <- city_barrios()
-      name <- barrios$barrio_name[match(selected_barrio_id(), barrios$barrio_id)]
+      name <- barrios$barrio_name[match(selected_barrio_id()[1], barrios$barrio_id)]
       if (length(name) == 0 || is.na(name)) name <- tr("curve_selected_area")
       selected_items <- list(
         legend_item(highlight_color, 3, tags$strong(name)),
@@ -466,7 +535,7 @@ server <- function(input, output, session) {
   output$explorer_detail_title <- renderUI({
     if (is.null(selected_zone_id())) return(tr("detail_city_wide"))
     barrios <- city_barrios()
-    name <- barrios$barrio_name[match(selected_barrio_id(), barrios$barrio_id)]
+    name <- barrios$barrio_name[match(selected_barrio_id()[1], barrios$barrio_id)]
     if (length(name) == 0 || is.na(name)) name <- tr("detail_no_barrio")
     # the name with a "Clear selection" link right next to it, and a note on
     # what the bracketed numbers below are compared to

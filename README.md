@@ -67,6 +67,13 @@ The (i) buttons and the glossary on the Information tab use the `info_<variable>
 and `term_<name>` rows of `data/translations.xlsx`. The Information tab's main
 text box (`info_body`) is hidden while that cell is empty.
 
+## Finding a neighborhood
+
+The search box beside the map title selects a neighborhood (as a click does)
+and zooms to it. A neighborhood drawn in several pieces is selected as one.
+Once you zoom or pan the main map, that view is kept when the health outcome or
+age group changes; changing city goes back to the whole city.
+
 ## Deploying
 
 Drexel hosts the app on Posit Connect Cloud, built from the `main` branch.
