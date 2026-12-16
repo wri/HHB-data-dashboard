@@ -55,7 +55,8 @@ Set in `global.R` (`palettes`, `var_palette()`, `class_breaks()`).
 
 Darkest always means highest risk. Social inclusion is protective, so its
 darkest colour is the lowest level (`flipped_vars`). Legend bars run low to
-high.
+high, except social inclusion, which runs very high to very low so that higher
+risk is on the right.
 
 Numeric legends have 5 equal intervals from the lowest to the highest value for
 the city and age group shown, so the class edges change with the selection.
@@ -174,7 +175,7 @@ every barrio falls back to the health polygon under the cursor.
 - Health polygons and barrios are reprojected to latitude/longitude
   (EPSG:4326) for the web maps.
 - `deprivation_group` (social inclusion index, 1–5) is turned into labelled
-  categories ("1-Very low" … "5-Very high").
+  categories ("Very low" … "Very high").
 
 ### Social inclusion index direction
 

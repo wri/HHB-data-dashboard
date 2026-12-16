@@ -93,7 +93,7 @@ health_sf  <- st_transform(app_data$health, 4326)   # health polygons (one row p
 
 # Social inclusion index (PC1g) is a 1-5 category. HIGH IS GOOD: 5 = most
 # inclusive (lowest risk), 1 = least inclusive (highest risk).
-# Stored as "1".."5"; the words shown ("1-Very low" ...) come from the
+# Stored as "1".."5"; the words shown ("Very low" ...) come from the
 # spreadsheet (social_inclusion_1 ... social_inclusion_5).
 # Tree cover is shown as its inverse, so that darker / higher means higher risk
 # like the other variables.
@@ -169,7 +169,7 @@ categorical_vars <- c("deprivation_group")
 # Each variable family has its own palette of 5 classes, listed light -> dark.
 # On every map the darkest colour means the highest risk. For variables where
 # HIGH values are protective (flipped_vars) that is the LOW end of the scale.
-# Legend bars always run low (left) to high (right).
+# Legend bars run low (left) to high (right), except social inclusion (below).
 palettes <- list(
   edf        = rev(viridisLite::magma(5)),   # health outcomes
   heat       = c("#fef0d9", "#fdcc8a", "#fc8d59", "#e34a33", "#b30000"),   # temperature
@@ -206,6 +206,12 @@ flipped_vars <- "deprivation_group"   # lower social inclusion = higher risk
 # The 5 class colours in legend order (lowest value on the left).
 class_colors <- function(variable) {
   if (variable %in% flipped_vars) rev(var_palette(variable)) else var_palette(variable)
+}
+
+# The same colours in the order the legend bar draws them. The social inclusion
+# bar runs very high -> very low, so higher risk is on the right.
+legend_colors <- function(variable) {
+  if (variable %in% categorical_vars) rev(class_colors(variable)) else class_colors(variable)
 }
 
 # Colour function for a variable.

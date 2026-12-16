@@ -2494,13 +2494,13 @@
       "checksum": "d152633a576d3af998e2d9ba0bf68180"
     },
     "data/translations.xlsx": {
-      "checksum": "abd5126b86f910d058a7bfe7eaa014f0"
+      "checksum": "e5711d7901df5ff907b1b94da6804c48"
     },
     "global.R": {
-      "checksum": "cba745d2b902980dad3ae69e793ededd"
+      "checksum": "8353063e777321a51a5da6c47cbfe6ef"
     },
     "server.R": {
-      "checksum": "606ef5656a71636aaa14061d2f883046"
+      "checksum": "46a2efd972c5380139bc62d3759dfa28"
     },
     "ui.R": {
       "checksum": "9923ef9cc04beb9854adc2f585708d1e"

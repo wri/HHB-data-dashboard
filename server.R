@@ -158,7 +158,7 @@ server <- function(input, output, session) {
     if (is.null(row) || nrow(row) != 1 || is.na(row[[column]])) return(NULL)
     value <- row[[column]]
     if (variable %in% categorical_vars) {
-      position <- (as.integer(value) - 0.5) / 5
+      position <- (5.5 - as.integer(value)) / 5   # bar runs very high -> very low
       value_text <- deprivation_label(value, tr)
     } else {
       position <- if (diff(range_values) == 0) 0.5 else (value - range_values[1]) / diff(range_values)
@@ -544,14 +544,14 @@ server <- function(input, output, session) {
   mini_legend <- function(variable, values) {
     range_values <- NULL
     if (variable %in% categorical_vars) {
-      labels <- c(deprivation_label(1, tr), deprivation_label(5, tr))
+      labels <- c(deprivation_label(5, tr), deprivation_label(1, tr))   # very low on the right
     } else {
       range_values <- range(values, na.rm = TRUE)
       labels <- break_labels(variable, values, lang, units = "none")   # unit is in the card title
     }
     tags$div(
       class = "mini-legend", style = "flex-shrink: 0; padding: 0 0 1px;",
-      class_legend(class_colors(variable), labels, value_marker(variable, range_values))
+      class_legend(legend_colors(variable), labels, value_marker(variable, range_values))
     )
   }
 
@@ -720,11 +720,11 @@ server <- function(input, output, session) {
       if (id == "barrio_outlines") return(NULL)   # outlines have no colour scale
 
       if (id %in% categorical_vars) {
-        labels <- c(deprivation_label(1, tr), deprivation_label(5, tr))
+        labels <- c(deprivation_label(5, tr), deprivation_label(1, tr))   # very low on the right
       } else {
         labels <- break_labels(id, health[[id]], lang)
       }
-      tags$div(class = "dx-key", class_legend(class_colors(id), labels, height = 8))
+      tags$div(class = "dx-key", class_legend(legend_colors(id), labels, height = 8))
     }
 
     rows <- lapply(order, function(id) {
@@ -763,7 +763,7 @@ server <- function(input, output, session) {
     if (variable %in% categorical_vars) {
       counts <- as.data.frame(table(values), stringsAsFactors = FALSE)
       p <- ggplot(counts, aes(x = values, y = Freq)) + geom_col(fill = var_palette(variable)[4]) +
-        scale_x_discrete(labels = function(x) deprivation_label(x, tr)) +
+        scale_x_discrete(limits = rev(deprivation_levels), labels = function(x) deprivation_label(x, tr)) +
         labs(x = NULL, y = tr("hist_y"))
     } else {
       p <- ggplot(data.frame(x = values), aes(x = x)) +
