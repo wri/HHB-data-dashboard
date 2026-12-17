@@ -223,6 +223,7 @@ server <- function(input, output, session) {
   selected_zone_id   <- reactiveVal(NULL)  # L2_5LOCALID of the selected health polygon
   selected_barrio_id <- reactiveVal(NULL)  # barrio under the last click
   hovered_barrio_id  <- reactiveVal(NULL)  # barrio under the mouse right now
+  selected_via_curve <- reactiveVal(FALSE) # TRUE when the selection came from clicking a curve
 
   # Given a clicked map position, find the barrio under it and select the
   # health polygon that covers most of that barrio (majority_health_id, from
@@ -249,6 +250,7 @@ server <- function(input, output, session) {
       new_zone <- NULL
       new_barrio <- NULL
     }
+    selected_via_curve(FALSE)
     selected_zone_id(new_zone)
     selected_barrio_id(new_barrio)
   }
@@ -294,6 +296,7 @@ server <- function(input, output, session) {
 
   # Name of the selected neighborhood, "" if none.
   selected_name <- function() {
+    if (selected_via_curve()) return("")   # a curve click leaves the box empty
     barrios <- city_barrios()
     name <- barrios$barrio_name[match(selected_barrio_id()[1], barrios$barrio_id)]
     if (length(name) == 1 && !is.na(name)) name else ""
@@ -322,6 +325,7 @@ server <- function(input, output, session) {
       return()
     }
     barrios <- city_barrios()
+    selected_via_curve(TRUE)
     selected_zone_id(zone)
     selected_barrio_id(barrios$barrio_id[which(barrios$majority_health_id == zone)])
   })
@@ -339,6 +343,7 @@ server <- function(input, output, session) {
     }
     hit <- city_barrios() |> filter(barrio_name == name)
     req(nrow(hit) > 0)
+    selected_via_curve(FALSE)
     selected_zone_id(hit$majority_health_id[1])
     selected_barrio_id(hit$barrio_id)
     bounds <- st_bbox(hit)
@@ -348,7 +353,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   # Show a clicked neighborhood in the search box, and empty it when cleared.
-  observeEvent(selected_barrio_id(), {
+  observeEvent(list(selected_barrio_id(), selected_via_curve()), {
     name <- selected_name()
     if (!identical(name, input$zoom_barrio)) updateSelectizeInput(session, "zoom_barrio", selected = name)
   }, ignoreNULL = FALSE, ignoreInit = TRUE)
