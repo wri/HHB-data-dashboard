@@ -302,9 +302,12 @@ server <- function(input, output, session) {
   observeEvent(input$zoom_barrio, {
     name <- input$zoom_barrio
     if (identical(name, selected_name())) return()   # the box just following a map click
-    if (!nzchar(name)) {   # box cleared
+    if (!nzchar(name)) {   # box cleared (its x): deselect and zoom back out to the whole city
       selected_zone_id(NULL)
       selected_barrio_id(NULL)
+      city <- st_bbox(filtered_data())
+      leafletProxy("explorer_map") |>
+        fitBounds(city[["xmin"]], city[["ymin"]], city[["xmax"]], city[["ymax"]])
       return()
     }
     hit <- city_barrios() |> filter(barrio_name == name)
