@@ -135,15 +135,18 @@ layer_vars <- c("edf", "edf_disparity", "edf_dT", "edf_dE", "mean_temp", "rr99",
 # the light basemaps.
 highlight_color  <- "#56b4e9"   # sky blue
 highlight_casing <- "#111111"   # near-black
+# The clicked / selected barrio and curve are yellow instead, so a selection
+# never looks like a hover.
+select_color     <- "#ffd400"   # yellow
 
 # Draw a highlight outline (thin casing + blue line) for the given barrios.
-add_highlight_outline <- function(map, data, group, pane = "overlayPane", weight = 2) {
+add_highlight_outline <- function(map, data, group, pane = "overlayPane", weight = 2, color = highlight_color) {
   map |>
     addPolygons(data = data, group = group, 
                 fill = FALSE, color = highlight_casing, weight = weight + 1.5,
                 opacity = 1, options = pathOptions(interactive = FALSE, pane = pane)) |>
     addPolygons(data = data, group = group, 
-                fill = FALSE, color = highlight_color, weight = weight,
+                fill = FALSE, color = color, weight = weight,
                 opacity = 1, options = pathOptions(interactive = FALSE, pane = pane))
 }
 

@@ -133,7 +133,7 @@ server <- function(input, output, session) {
     # Keep the clicked barrio outlined when the map is rebuilt (e.g. switching
     # to Split view); later clicks swap it via the observer further down.
     if (nrow(selected) > 0) {
-      map <- map |> add_highlight_outline(selected, group = "selected_outline", pane = "pane_highlight")
+      map <- map |> add_highlight_outline(selected, group = "selected_outline", pane = "pane_highlight", color = select_color)
     }
     map
   }
@@ -195,7 +195,7 @@ server <- function(input, output, session) {
       value_text <- format_value(variable, value, lang)
     }
     tags$span(class = "legend-marker", title = paste0(var_label(column, tr), ": ", value_text),
-              style = sprintf("left: %.2f%%; background: %s;", 100 * min(max(position, 0), 1), highlight_color))
+              style = sprintf("left: %.2f%%; background: %s;", 100 * min(max(position, 0), 1), select_color))
   }
 
   output$explorer_legend <- renderUI({
@@ -362,6 +362,9 @@ server <- function(input, output, session) {
   # until another barrio is clicked or the selection is cleared. With nothing
   # selected, the hovered one. (debounce = wait 100 ms so the small maps don't
   # redraw on every pixel of mouse movement.)
+  # Yellow when it is the clicked barrio, sky blue when only hovered.
+  outline_color <- function() if (is.null(selected_barrio_id())) highlight_color else select_color
+
   highlighted_barrio_id <- debounce(reactive({
     selected <- selected_barrio_id()
     if (!is.null(selected)) selected else hovered_barrio_id()
@@ -396,7 +399,7 @@ server <- function(input, output, session) {
     for (map_id in c("explorer_map", "explorer_map2")) {
       proxy <- leafletProxy(map_id) |> clearGroup("selected_outline")
       if (nrow(highlight) > 0) {
-        proxy |> add_highlight_outline(highlight, group = "selected_outline", pane = "pane_highlight")
+        proxy |> add_highlight_outline(highlight, group = "selected_outline", pane = "pane_highlight", color = select_color)
       }
     }
   })
@@ -507,8 +510,9 @@ server <- function(input, output, session) {
       selected_curve <- polygon_curves |> filter(L2_5LOCALID == selected_id)
       p <- p +
         geom_ribbon(data = selected_curve, aes(x = temperature, ymin = rr_lci, ymax = rr_uci), inherit.aes = FALSE,
-                    fill = highlight_color, alpha = 0.1) +   # 90% transparent
-        geom_line(data = selected_curve, color = highlight_color, linewidth = 1.6)
+                    fill = select_color, alpha = 0.25) +
+        geom_line(data = selected_curve, color = highlight_casing, linewidth = 2.4) +
+        geom_line(data = selected_curve, color = select_color, linewidth = 1.6)
     }
 
     # Keep the y-axis fitted to the curves themselves (a wide interval band is
@@ -544,9 +548,9 @@ server <- function(input, output, session) {
       name <- selected_label()
       if (is.na(name)) name <- tr("curve_selected_area")
       selected_items <- list(
-        legend_item(highlight_color, 3, tags$strong(name)),
+        legend_item(select_color, 3, tags$strong(name)),
         # the shaded band: a taller swatch in the band's colour and opacity
-        legend_item(scales::alpha(highlight_color, 0.25), 10, tr("curve_ci"))
+        legend_item(scales::alpha(select_color, 0.4), 10, tr("curve_ci"))
       )
     }
     hovered_item <- NULL
@@ -697,7 +701,7 @@ server <- function(input, output, session) {
       ", data = unname(as.numeric(bounds)))
 
     if (nrow(highlight) > 0) {
-      map <- map |> add_highlight_outline(highlight, group = "highlight", weight = 1.5)
+      map <- map |> add_highlight_outline(highlight, group = "highlight", weight = 1.5, color = outline_color())
     }
     map
   }
@@ -718,7 +722,7 @@ server <- function(input, output, session) {
     for (id in names(mini_map_ids)) {
       proxy <- leafletProxy(id) |> clearGroup("highlight")
       if (nrow(highlight) > 0) {
-        proxy |> add_highlight_outline(highlight, group = "highlight", weight = 1.5)
+        proxy |> add_highlight_outline(highlight, group = "highlight", weight = 1.5, color = outline_color())
       }
     }
   })
