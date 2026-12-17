@@ -299,6 +299,33 @@ server <- function(input, output, session) {
     if (length(name) == 1 && !is.na(name)) name else ""
   }
 
+  # Name(s) of the selected area for titles: up to three neighborhood names
+  # (a curve click selects every neighborhood of that health polygon), or NA.
+  selected_label <- function() {
+    barrios <- city_barrios()
+    names <- unique(barrios$barrio_name[match(selected_barrio_id(), barrios$barrio_id)])
+    names <- names[!is.na(names)]
+    if (length(names) == 0) return(NA_character_)
+    paste0(paste(utils::head(names, 3), collapse = ", "), if (length(names) > 3) ", \u2026" else "")
+  }
+
+  # Clicking a curve selects that health polygon, like clicking a barrio on a
+  # map (clicking the same curve again clears it).
+  observeEvent(input$curve_click, {
+    near <- nearPoints(city_curves() |> filter(L2_5LOCALID != "city"), input$curve_click,
+                       xvar = "temperature", yvar = "rr", threshold = 8, maxpoints = 1)
+    if (nrow(near) != 1) return()
+    zone <- near$L2_5LOCALID
+    if (identical(as.character(selected_zone_id()), as.character(zone))) {
+      selected_zone_id(NULL)
+      selected_barrio_id(NULL)
+      return()
+    }
+    barrios <- city_barrios()
+    selected_zone_id(zone)
+    selected_barrio_id(barrios$barrio_id[which(barrios$majority_health_id == zone)])
+  })
+
   observeEvent(input$zoom_barrio, {
     name <- input$zoom_barrio
     if (identical(name, selected_name())) return()   # the box just following a map click
@@ -509,8 +536,8 @@ server <- function(input, output, session) {
     selected_items <- NULL
     if (!is.null(selected_zone_id())) {
       barrios <- city_barrios()
-      name <- barrios$barrio_name[match(selected_barrio_id()[1], barrios$barrio_id)]
-      if (length(name) == 0 || is.na(name)) name <- tr("curve_selected_area")
+      name <- selected_label()
+      if (is.na(name)) name <- tr("curve_selected_area")
       selected_items <- list(
         legend_item(highlight_color, 3, tags$strong(name)),
         # the shaded band: a taller swatch in the band's colour and opacity
@@ -538,8 +565,8 @@ server <- function(input, output, session) {
   output$explorer_detail_title <- renderUI({
     if (is.null(selected_zone_id())) return(tr("detail_city_wide"))
     barrios <- city_barrios()
-    name <- barrios$barrio_name[match(selected_barrio_id()[1], barrios$barrio_id)]
-    if (length(name) == 0 || is.na(name)) name <- tr("detail_no_barrio")
+    name <- selected_label()
+    if (is.na(name)) name <- tr("detail_no_barrio")
     # the name with a "Clear selection" link right next to it, and a note on
     # what the bracketed numbers below are compared to
     tags$div(

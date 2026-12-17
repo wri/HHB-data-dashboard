@@ -61,7 +61,8 @@ curve_card <- function(tr) card(
   tags$div(
     style = "display: flex; gap: 8px; flex: 1 1 auto; min-height: 150px;",
     tags$div(style = "flex: 1; min-width: 0;", plotOutput("rr_curve", height = "100%",
-                                                  hover = hoverOpts("curve_hover", delay = 80, delayType = "debounce", nullOutside = FALSE))),
+                                                  hover = hoverOpts("curve_hover", delay = 80, delayType = "debounce", nullOutside = FALSE),
+                                                  click = "curve_click")),
     tags$div(style = "flex: 0 0 130px; align-self: center;", uiOutput("rr_legend"))
   )
 )
