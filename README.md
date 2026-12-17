@@ -39,7 +39,53 @@ spreadsheet and use `tr("your_key")` in `ui.R` / `server.R`. A key missing from
 the spreadsheet shows on screen as the key itself, with a warning in the R
 console.
 
+## Map colours and legends
+
+Set in `global.R` (`palettes`, `var_palette()`, `class_breaks()`).
+
+| Map | Palette | Darkest means |
+|---|---|---|
+| EDF maps | magma | highest risk |
+| Temperature, relative risk | orange-red | highest |
+| Social inclusion | blue | lowest inclusion |
+| Informal settlement | purple | highest |
+| Population density | pink | highest |
+| Impervious surface | grey | most impervious |
+| Area without tree cover | light green to brown | most area without trees |
+
+Darkest always means highest risk. Social inclusion is protective, so its
+darkest colour is the lowest level (`flipped_vars`). Legend bars run low to
+high, except social inclusion, which runs very high to very low so that higher
+risk is on the right.
+
+Numeric legends have 5 equal intervals from the lowest to the highest value for
+the city and age group shown, so the class edges change with the selection.
+
+## Definitions
+
+The (i) buttons and the glossary on the Information tab use the `info_<variable>`
+and `term_<name>` rows of `data/translations.xlsx`. The Information tab's main
+text box (`info_body`) is hidden while that cell is empty.
+
+## Finding a neighborhood
+
+The optional "Zoom to a neighborhood" dropdown under Health outcome selects a neighborhood (as a click does)
+and zooms to it; the x in the box clears it and zooms back out to the whole city. A neighborhood drawn in several pieces is selected as one.
+Once you zoom or pan the main map, that view is kept when the health outcome or
+age group changes; changing city goes back to the whole city.
+
 ## Deploying
+
+Drexel hosts the app on Posit Connect Cloud, built from the `main` branch.
+**Every push to `main` redeploys it** and uses Drexel's build tokens, so work on
+a branch and merge it through one pull request.
+
+The deployed files are listed in `manifest.json`. Regenerate it after changing
+any of them or any package:
+
+```
+Rscript -e 'rsconnect::writeManifest(appFiles = c("app.R", "global.R", "ui.R", "server.R", "data/app_data.rds", "data/translations.xlsx", "www/Sortable.min.js"))'
+```
 
 The running app only needs `app.R`, `global.R`, `ui.R`, `server.R`, `www/`,
 `data/app_data.rds` (about 3 MB) and `data/translations.xlsx`. The `.rscignore` files in this folder and
@@ -130,10 +176,13 @@ every barrio falls back to the health polygon under the cursor.
 
 ### Display-only steps (`global.R`)
 
+- **Area without tree cover** (`perc_no_tree`) is 100 − `perc_tree`. It is shown
+  instead of tree cover everywhere in the app.
+
 - Health polygons and barrios are reprojected to latitude/longitude
   (EPSG:4326) for the web maps.
 - `deprivation_group` (social inclusion index, 1–5) is turned into labelled
-  categories ("1-Very low" … "5-Very high").
+  categories ("Very low" … "Very high").
 
 ### Social inclusion index direction
 

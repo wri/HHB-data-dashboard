@@ -56,6 +56,9 @@ make_tr <- function(lang) {
   }
 }
 
+# Is there any English text for this key?
+has_text <- function(key) any(!is.na(texts$english[texts$key == key]))
+
 # Long text: a blank line in the spreadsheet cell starts a new paragraph.
 text_paragraphs <- function(text) {
   paragraphs <- trimws(strsplit(text, "\\n\\s*\\n")[[1]])
@@ -69,7 +72,7 @@ number_marks <- function(lang) {
 # A fixed number of decimals.
 format_num <- function(x, digits, lang) {
   marks <- number_marks(lang)
-  formatC(round(x, digits), format = "f", digits = digits, big.mark = marks$big, decimal.mark = marks$decimal)
+  formatC(round(x, digits) + 0, format = "f", digits = digits, big.mark = marks$big, decimal.mark = marks$decimal)
 }
 # 3 significant figures (e.g. 0.123, 12.3, 123).
 format_signif <- function(x, lang) {
@@ -90,8 +93,12 @@ health_sf  <- st_transform(app_data$health, 4326)   # health polygons (one row p
 
 # Social inclusion index (PC1g) is a 1-5 category. HIGH IS GOOD: 5 = most
 # inclusive (lowest risk), 1 = least inclusive (highest risk).
-# Stored as "1".."5"; the words shown ("1-Very low" ...) come from the
+# Stored as "1".."5"; the words shown ("Very low" ...) come from the
 # spreadsheet (social_inclusion_1 ... social_inclusion_5).
+# Tree cover is shown as its inverse, so that darker / higher means higher risk
+# like the other variables.
+health_sf$perc_no_tree <- 100 - health_sf$perc_tree
+
 deprivation_levels <- as.character(1:5)
 health_sf$deprivation_group <- factor(health_sf$deprivation_group, levels = 1:5, labels = deprivation_levels)
 deprivation_label <- function(level, tr) vapply(as.character(level), function(x) tr(paste0("social_inclusion_", x)), "", USE.NAMES = FALSE)
@@ -118,7 +125,7 @@ age_group_label <- function(group, tr) ifelse(group == "all", tr("age_all"), gro
 
 # Every health-data variable; each becomes a layer in the Data Explorer.
 layer_vars <- c("edf", "edf_disparity", "edf_dT", "edf_dE", "mean_temp", "rr99",
-                "population_density", "perc_informal", "perc_imperv", "perc_tree",
+                "population_density", "perc_informal", "perc_imperv", "perc_no_tree",
                 "deprivation_group")
 
 # Highlight colour for the hovered / selected barrio and the selected curve.
@@ -128,15 +135,18 @@ layer_vars <- c("edf", "edf_disparity", "edf_dT", "edf_dE", "mean_temp", "rr99",
 # the light basemaps.
 highlight_color  <- "#56b4e9"   # sky blue
 highlight_casing <- "#111111"   # near-black
+# Selected (clicked) = sky blue; hovered = black.
+select_color     <- highlight_color
+hover_color      <- "#111111"   # black
 
 # Draw a highlight outline (thin casing + blue line) for the given barrios.
-add_highlight_outline <- function(map, data, group, pane = "overlayPane", weight = 2) {
+add_highlight_outline <- function(map, data, group, pane = "overlayPane", weight = 2, color = highlight_color) {
   map |>
     addPolygons(data = data, group = group, 
                 fill = FALSE, color = highlight_casing, weight = weight + 1.5,
                 opacity = 1, options = pathOptions(interactive = FALSE, pane = pane)) |>
     addPolygons(data = data, group = group, 
-                fill = FALSE, color = highlight_color, weight = weight,
+                fill = FALSE, color = color, weight = weight,
                 opacity = 1, options = pathOptions(interactive = FALSE, pane = pane))
 }
 
@@ -149,7 +159,7 @@ format_value <- function(variable, x, lang) {
   if (variable == "population_density") return(paste0(format_num(x, 0, lang), "/ha"))   # whole people
   unit <- switch(variable,
     mean_temp = "°C",
-    perc_imperv = , perc_tree = , perc_informal = "%",
+    perc_imperv = , perc_no_tree = , perc_informal = "%",
     population_density = "/ha",
     "")
   paste0(format_signif(x, lang), unit)
@@ -158,25 +168,102 @@ format_value <- function(variable, x, lang) {
 # Category (not number) columns need a different color scale.
 categorical_vars <- c("deprivation_group")
 
-# ---- Risk direction and colours ---------------------------------------
-# Every map is about drivers of heat-related mortality, so the HIGH-RISK end
-# of every scale gets the darkest colour and sits at the TOP of the legend.
-# For most variables a high value is high risk. Variables where a LOW value
-# is high risk go in this list (their scale is flipped):
-flipped_vars <- c("perc_tree",           # less tree cover = higher risk
-                  "deprivation_group")   # lower social inclusion = higher risk
+# ---- Colours -----------------------------------------------------------
+# Each variable family has its own palette of 5 classes, listed light -> dark.
+# On every map the darkest colour means the highest risk. For variables where
+# HIGH values are protective (flipped_vars) that is the LOW end of the scale.
+# Legend bars run low (left) to high (right), except social inclusion (below).
+palettes <- list(
+  edf        = rev(viridisLite::magma(5)),   # health outcomes
+  heat       = c("#fef0d9", "#fdcc8a", "#fc8d59", "#e34a33", "#b30000"),   # temperature
+  inclusion  = c("#eff3ff", "#bdd7e7", "#6baed6", "#3182bd", "#08519c"),   # social inclusion
+  informal   = c("#f2f0f7", "#cbc9e2", "#9e9ac8", "#756bb1", "#54278f"),   # informal settlement
+  density    = c("#fde0ef", "#f1b6da", "#de77ae", "#c51b7d", "#8e0152"),   # population density
+  impervious = c("#f0f0f0", "#cccccc", "#969696", "#636363", "#252525"),
+  no_trees   = c("#ccd9bf", "#dcd9b0", "#dfc27d", "#bf812d", "#8c510a")    # light green -> brown
+)
 
-# Colour function for a variable (darkest = highest risk).
+var_palette <- function(variable) {
+  family <- switch(variable,
+    mean_temp = , rr99 = "heat",
+    deprivation_group = "inclusion",
+    perc_informal = "informal",
+    population_density = "density",
+    perc_imperv = "impervious",
+    perc_no_tree = "no_trees",
+    "edf")
+  palettes[[family]]
+}
+
+# Numeric variables are split into 5 equal intervals from the lowest to the
+# highest value. Returns the 6 break values.
+class_breaks <- function(values) {
+  range_values <- range(values, na.rm = TRUE)
+  # every area has the same value: widen very slightly so there are 5 classes
+  if (diff(range_values) == 0) range_values <- range_values + c(0, max(abs(range_values[1]), 1) * 1e-6)
+  seq(range_values[1], range_values[2], length.out = 6)
+}
+
+flipped_vars <- "deprivation_group"   # lower social inclusion = higher risk
+
+# The 5 class colours in legend order (lowest value on the left).
+class_colors <- function(variable) {
+  if (variable %in% flipped_vars) rev(var_palette(variable)) else var_palette(variable)
+}
+
+# The same colours in the order the legend bar draws them. The social inclusion
+# bar runs very high -> very low, so higher risk is on the right.
+legend_colors <- function(variable) {
+  if (variable %in% categorical_vars) rev(class_colors(variable)) else class_colors(variable)
+}
+
+# Colour function for a variable.
 risk_colors <- function(variable, values = NULL) {
   if (variable %in% categorical_vars) {
-    # Social inclusion index: level 1 (lowest inclusion) is the highest-risk
-    # end, so it gets the darkest colour and "5-Very high" the lightest.
-    colorFactor(viridisLite::magma(5), levels = deprivation_levels, na.color = "#cccccc")
+    colorFactor(class_colors(variable), levels = deprivation_levels, na.color = "#cccccc")
   } else {
-    # magma runs dark -> light as values increase, so reverse it unless flipped
-    colorNumeric("magma", domain = values, reverse = !(variable %in% flipped_vars), na.color = "#cccccc")
+    colorBin(class_colors(variable), domain = values, bins = class_breaks(values), na.color = "#cccccc")
   }
+}
+
+# A legend bar of 5 equal blocks with labels underneath. 6 labels are placed
+# on the block edges (the break values); 2 labels sit at the two ends.
+# `...` is anything drawn on the bar (the selected-value marker).
+class_legend <- function(colors, labels, ..., height = 10, label_class = "text-muted") {
+  stops <- paste(sprintf("%s %d%% %d%%", colors, (0:4) * 20, (1:5) * 20), collapse = ", ")
+  positions <- seq(0, 100, length.out = length(labels))
+  shifts <- c(0, rep(-50, length(labels) - 2), -100)   # keep the end labels inside the bar
+  tags$div(
+    tags$div(class = "legend-bar",
+             style = sprintf("height: %dpx; border-radius: 2px; background: linear-gradient(to right, %s);", height, stops),
+             ...),
+    tags$div(class = paste("legend-labels", label_class),
+             Map(function(label, position, shift) {
+               tags$span(style = sprintf("left: %g%%; transform: translateX(%d%%);", position, shift), label)
+             }, labels, positions, shifts))
+  )
+}
+
+# Labels for the 6 breaks. units = "all", "last" (only the last label) or "none".
+break_labels <- function(variable, values, lang, units = "last") {
+  breaks <- class_breaks(values)
+  labels <- vapply(breaks, function(x) format_value(variable, x, lang), "")
+  strip <- switch(units, all = integer(0), last = 1:5, none = 1:6)
+  labels[strip] <- sub("(%|°C|/ha)$", "", labels[strip])
+  labels
 }
 
 # Column name -> friendly label (e.g. "edf" -> "Excess death fraction (EDF)").
 var_label <- function(column_name, tr) tr(paste0("var_", column_name))
+
+# The (i) button that opens a short definition. `text_key` is a spreadsheet key.
+info_button <- function(title, text_key, tr) {
+  bslib::popover(
+    tags$button(type = "button", class = "info-btn", `aria-label` = paste(tr("info_button_label"), title),
+                icon("circle-info")),
+    tr(text_key),
+    title = title
+  )
+}
+# The same, for a variable (text key "info_<column name>").
+var_info <- function(column_name, tr) info_button(var_label(column_name, tr), paste0("info_", column_name), tr)

@@ -7,18 +7,19 @@
 # All text comes from data/translations.xlsx via tr("key") (see global.R).
 # ============================================================================
 
-# Title colours for the small maps, by variable group.
-group_colors <- list(
-  temperature = "#b8501d",   # temperature
-  social      = "#5b3f8f",   # social inclusion, population density, informal settlement
-  built       = "#2d7a4f"    # impervious surface, tree cover
-)
-
 # One small map: coloured title, the map, and its horizontal legend below.
-mini_map_card <- function(title, output_id, color) {
+# The title bar is the dark end of the variable's map palette, and carries the
+# unit for the legend numbers.
+map_units <- c(mean_temp = "°C", population_density = "/ha", perc_informal = "%",
+               perc_imperv = "%", perc_no_tree = "%")
+mini_map_card <- function(column, output_id, tr) {
+  color <- var_palette(column)[if (column == "population_density") 4 else 5]
   card(
     class = "mini-card",
-    card_header(title, style = sprintf("background: %s; color: white;", color)),
+    card_header(tags$span(var_label(column, tr), if (column %in% names(map_units)) sprintf("(%s)", map_units[[column]])),
+                var_info(column, tr),
+                class = "d-flex justify-content-between align-items-center gap-1",
+                style = sprintf("background: %s; color: white;", color)),
     leafletOutput(output_id, height = "100%"),   # fills its grid cell
     uiOutput(paste0(output_id, "_legend"))
   )
@@ -34,14 +35,20 @@ language_switch <- function(lang) {
 }
 
 # ---- Heat-Health Mapping tab pieces ------------------------------------------
-map_card <- card(
+map_card <- function(tr) card(
   class = "map-card",
   fill = FALSE,   # let the card grow to fit the maps and legend
   # One map for Total EDF; two side by side for the split view (server.R).
   tags$div(
     id = "explorer_maps",
-    tags$div(uiOutput("explorer_title1"), leafletOutput("explorer_map", height = 480)),
-    tags$div(class = "map2wrap", uiOutput("explorer_title2"), leafletOutput("explorer_map2", height = 480))
+    tags$div(
+      tags$div(class = "map-head",
+        uiOutput("explorer_title1")
+      ),
+      leafletOutput("explorer_map", height = 480)
+    ),
+    tags$div(class = "map2wrap", tags$div(class = "map-head", uiOutput("explorer_title2")),
+             leafletOutput("explorer_map2", height = 480))
   ),
   uiOutput("explorer_legend")
 )
@@ -53,7 +60,9 @@ curve_card <- function(tr) card(
   # the row, never shorter than the minimum height.
   tags$div(
     style = "display: flex; gap: 8px; flex: 1 1 auto; min-height: 150px;",
-    tags$div(style = "flex: 1; min-width: 0;", plotOutput("rr_curve", height = "100%")),
+    tags$div(style = "flex: 1; min-width: 0;", plotOutput("rr_curve", height = "100%",
+                                                  hover = hoverOpts("curve_hover", delay = 80, delayType = "debounce", nullOutside = FALSE),
+                                                  click = "curve_click")),
     tags$div(style = "flex: 0 0 130px; align-self: center;", uiOutput("rr_legend"))
   )
 )
@@ -64,12 +73,12 @@ detail_card <- card(
 )
 
 reference_cards <- function(tr) list(
-  mini_map_card(var_label("mean_temp", tr),          "mini_map_temp",        group_colors$temperature),
-  mini_map_card(var_label("deprivation_group", tr),  "mini_map_deprivation", group_colors$social),
-  mini_map_card(var_label("population_density", tr), "mini_map_density",    group_colors$social),
-  mini_map_card(var_label("perc_informal", tr),      "mini_map_informal",    group_colors$social),
-  mini_map_card(var_label("perc_imperv", tr),        "mini_map_imperv",      group_colors$built),
-  mini_map_card(var_label("perc_tree", tr),          "mini_map_tree",        group_colors$built)
+  mini_map_card("mean_temp",          "mini_map_temp",        tr),
+  mini_map_card("deprivation_group",  "mini_map_deprivation", tr),
+  mini_map_card("population_density", "mini_map_density",     tr),
+  mini_map_card("perc_informal",      "mini_map_informal",    tr),
+  mini_map_card("perc_imperv",        "mini_map_imperv",      tr),
+  mini_map_card("perc_no_tree",       "mini_map_tree",        tr)
 )
 
 # Top row = city / age-group controls, the curve, and the stats box; bottom
@@ -78,7 +87,8 @@ reference_cards <- function(tr) list(
 vulnerability_panel <- function(tr) {
   # What the main map(s) show: one map (total or disparity) or the two-map split.
   edf_view_choices <- setNames(c("total", "disparity", "split"),
-                               c(tr("view_total"), tr("view_disparity"), tr("view_split")))
+                               # a zero-width space after "/" lets long names wrap there
+                               gsub("/", "/\u200b", c(tr("view_total"), tr("view_disparity"), tr("view_split")), fixed = TRUE))
   nav_panel(
     tr("tab_mapping"), value = "mapping",
     layout_columns(
@@ -86,15 +96,33 @@ vulnerability_panel <- function(tr) {
       tags$div(
         selectInput("city", tr("label_city"), choices = cities, selected = cities[1]),
         uiOutput("age_group_ui"),
-        selectInput("edf_view", tr("label_health_outcome"), choices = edf_view_choices, selected = "total")
+        selectInput("edf_view", tr("label_health_outcome"), choices = edf_view_choices, selected = "total"),
+        # Optional. Choices (the city's neighborhoods) are filled in by server.R
+        selectizeInput("zoom_barrio", tr("label_zoom_barrio"), choices = NULL,
+                       options = list(placeholder = tr("zoom_barrio_placeholder"), plugins = list("clear_button")))
       ),
       curve_card(tr),
       detail_card
     ),
     layout_columns(
       col_widths = c(6, 6),
-      map_card,
+      map_card(tr),
       tags$div(class = "ref-grid", reference_cards(tr))
+    )
+  )
+}
+
+# ---- Information tab: glossary ------------------------------------------------
+# Terms are spreadsheet keys (term name, definition); variables reuse their
+# names and the same definitions as the (i) buttons.
+glossary_card <- function(tr) {
+  terms <- c("percentile", "relative_risk", "exposure", "vulnerability", "health_area", "ci")
+  entry <- function(term, definition) list(tags$dt(term), tags$dd(definition))
+  card(
+    card_header(tr("glossary_title")),
+    tags$dl(
+      lapply(layer_vars, function(v) entry(var_label(v, tr), tr(paste0("info_", v)))),
+      lapply(terms, function(t) entry(tr(paste0("term_", t)), tr(paste0("info_", t))))
     )
   )
 }
@@ -148,7 +176,7 @@ ui <- function(request) {
       function moveReferenceMaps(source) {
         referenceMapIds.forEach(function(id) {
           var ref = getMap(id);
-          if (!ref || ref._baseZoom === undefined) return;
+          if (!ref || !ref._mapPane || !source._mapPane || ref._baseZoom === undefined) return;
           ref.setView(source.getCenter(), ref._baseZoom + (source.getZoom() - ref._mainBaseZoom), {animate: false});
         });
       }
@@ -162,7 +190,7 @@ ui <- function(request) {
           var busy = false;
           function follow(from, to) {
             from.on('moveend zoomend', function() {
-              if (busy) return;
+              if (busy || !from._mapPane || !to._mapPane) return;   // a redrawn map
               busy = true;
               to.setView(from.getCenter(), from.getZoom(), {animate: false});
               busy = false;
@@ -182,19 +210,21 @@ ui <- function(request) {
         referenceMapIds.forEach(function(id) {
           var ref = getMap(id);
           if (ref && ref._followsMain !== mapA) {
-            // The main map was (re)built and is back at the city view, so put
-            // this reference map back at the city view too before following.
+            // The main map was (re)built. Put this reference map back at the city
+            // view, then apply however far the main map is zoomed in from its own.
             ref._afterRefit = null;
             if (ref._refit) ref._refit();
             ref._followsMain = mapA;
             ref._baseZoom = ref.getZoom();
-            ref._mainBaseZoom = mapA.getZoom();
+            ref._mainBaseZoom = mapA._cityZoom !== undefined ? mapA._cityZoom : mapA.getZoom();
             // If this map refits itself later (e.g. the window is resized), it goes
             // back to the city view; put it back in step with the main map's zoom.
             ref._afterRefit = (function(r, main) { return function() {
+              if (!main._mapPane) return;   // the main map was replaced; relinked shortly
               r._baseZoom = r.getZoom();
               r.setView(main.getCenter(), r._baseZoom + (main.getZoom() - r._mainBaseZoom), {animate: false});
             }; })(ref, mapA);
+            ref._afterRefit();
           }
         });
       }, 500);
@@ -215,6 +245,27 @@ ui <- function(request) {
       .legend-bar { position: relative; }
       .legend-marker { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px;
                        border-radius: 1px; box-shadow: 0 0 0 1px #111; }
+
+      /* Legend labels, placed on the class edges (see class_legend in global.R) */
+      .legend-labels { position: relative; height: 1.3em; line-height: 1.3; }
+      .legend-labels span { position: absolute; top: 0; white-space: nowrap; }
+      .mini-legend .legend-labels, .dx-key .legend-labels { font-size: 10.5px; }
+
+      /* (i) definition buttons */
+      .info-btn { border: 0; background: none; padding: 0 0 0 4px; color: inherit; opacity: 0.75; line-height: 1; }
+      .info-btn:hover, .info-btn:focus-visible { opacity: 1; }
+
+      /* Long dropdown choices wrap inside the box instead of running past it */
+      .selectize-input .item, .selectize-dropdown .option { white-space: normal; overflow-wrap: break-word; }
+      .selectize-control.single .selectize-input { padding-right: 28px !important; }   /* room for the arrow */
+      .selectize-control.single .selectize-input > input { max-width: 100%; }
+
+      /* Don't fade the curve chart and its legend while a hover redraws them */
+      #rr_curve.recalculating, #rr_legend.recalculating { opacity: 1; }
+
+      /* The two maps share title / map rows, so split maps stay level. */
+      #explorer_maps > div { display: grid; grid-template-rows: subgrid; grid-row: span 2; }
+      .map-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 
       /* Less padding around the main map's legend */
       .map-card .card-body { gap: 0.15rem; padding-bottom: 0.5rem; }
@@ -259,6 +310,39 @@ ui <- function(request) {
           var maps = document.getElementById('explorer_maps');
           if (maps) maps.classList.toggle('split', e.value === 'split');
         }
+      });
+      // The six small-map card titles are all the same height: if one needs two
+      // lines they all get two. Re-measured whenever the grid changes width.
+      function equalizeMiniHeaders() {
+        var headers = Array.from(document.querySelectorAll('.ref-grid .card-header'));
+        if (!headers.length) return;
+        headers.forEach(function(h) { h.style.minHeight = ''; });
+        var tallest = Math.max.apply(null, headers.map(function(h) { return h.offsetHeight; }));
+        headers.forEach(function(h) { h.style.minHeight = tallest + 'px'; });
+      }
+      $(document).on('shiny:connected', function() {
+        var grid = document.querySelector('.ref-grid');
+        if (grid && window.ResizeObserver) new ResizeObserver(equalizeMiniHeaders).observe(grid);
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(equalizeMiniHeaders);
+        equalizeMiniHeaders();
+      });
+      window.addEventListener('resize', equalizeMiniHeaders);
+      $(document).on('shown.bs.tab', equalizeMiniHeaders);   // the grid has no size while its tab is hidden
+      // Curve hover highlighting is cleared when the mouse leaves the chart.
+      $(document).on('mouseleave', '#rr_curve', function() {
+        Shiny.setInputValue('curve_leave', true, {priority: 'event'});
+      });
+      // Close an open (i) definition on a click anywhere else, or on Escape.
+      function closeDefinitions(target) {
+        document.querySelectorAll('.info-btn[aria-describedby]').forEach(function(button) {
+          if (!target || !button.contains(target)) button.click();
+        });
+      }
+      document.addEventListener('click', function(e) {
+        if (!e.target.closest('.popover')) closeDefinitions(e.target);
+      }, true);   // capture phase: the maps stop click events from bubbling
+      document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') closeDefinitions(null);
       });
       function initDxSortable() {
         var list = document.getElementById('dx_list');
@@ -307,11 +391,13 @@ ui <- function(request) {
       # ---- TAB 3: Information --------------------------------------------
       nav_panel(
         tr("tab_info"), value = "info",
-        card(
+        # The text is info_body in data/translations.xlsx. The box is left out
+        # while that cell is empty.
+        if (has_text("info_body")) card(
           card_header(tr("info_title")),
-          # The text is info_body in data/translations.xlsx.
           text_paragraphs(tr("info_body"))
-        )
+        ),
+        glossary_card(tr)
       ),
 
       # Language switch, pushed to the right of the tabs.

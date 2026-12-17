@@ -84,6 +84,13 @@ server <- function(input, output, session) {
     bounds <- st_bbox(health)
     selected <- barrios |> filter(barrio_id %in% isolate(selected_barrio_id()))
 
+    # Keep the zoom and position if the user has zoomed or panned this city's
+    # map. Otherwise fit the city (which also suits the narrower split maps).
+    view <- map_view
+    keep_view <- !is.null(view) && !is.null(home_view) && identical(view$city, isolate(input$city)) &&
+      !identical(view[c("center", "zoom")], home_view[c("center", "zoom")])
+    if (!keep_view) home_view <<- NULL   # recorded again once the new map reports its view
+
     map <- leaflet(health) |>   # giving leaflet the data also sets a sensible starting view
       add_basemaps() |>
       # Highlight outlines get their own pane above the barrio outlines, so a
@@ -108,15 +115,38 @@ server <- function(input, output, session) {
         color = "#222222", weight = 0.8, opacity = 0.9,
         highlightOptions = highlightOptions(weight = 2.5, color = "#000000", bringToFront = TRUE)
       ) |>
-      fitBounds(bounds[["xmin"]], bounds[["ymin"]], bounds[["xmax"]], bounds[["ymax"]])
+      # Tell the page the zoom of the unzoomed city view: the small maps zoom
+      # relative to it
+      htmlwidgets::onRender(
+        "function(el, x, d) {
+           var b = d.bounds;
+           this._cityZoom = d.zoom !== null ? d.zoom : this.getBoundsZoom([[b[1], b[0]], [b[3], b[2]]]);
+         }",
+        data = list(bounds = unname(as.numeric(bounds)), zoom = if (keep_view) home_view$zoom else NA))
+
+    map <- if (keep_view) {
+      map |> setView(view$center$lng, view$center$lat, view$zoom)
+    } else {
+      map |> fitBounds(bounds[["xmin"]], bounds[["ymin"]], bounds[["xmax"]], bounds[["ymax"]])
+    }
 
     # Keep the clicked barrio outlined when the map is rebuilt (e.g. switching
     # to Split view); later clicks swap it via the observer further down.
     if (nrow(selected) > 0) {
-      map <- map |> add_highlight_outline(selected, group = "selected_outline", pane = "pane_highlight")
+      map <- map |> add_highlight_outline(selected, group = "selected_outline", pane = "pane_highlight", color = select_color)
     }
     map
   }
+
+  # Where the main map is looking and for which city, and where it started
+  # before the user moved it (see build_vulnerability_map).
+  map_view <- NULL
+  home_view <- NULL
+  observeEvent(list(input$explorer_map_center, input$explorer_map_zoom), {
+    req(input$explorer_map_center, input$explorer_map_zoom)
+    map_view <<- list(city = input$city, center = input$explorer_map_center, zoom = input$explorer_map_zoom)
+    if (is.null(home_view)) home_view <<- map_view
+  })
 
   is_split <- reactive(identical(input$edf_view, "split"))
 
@@ -125,8 +155,9 @@ server <- function(input, output, session) {
 
   # Titles above the map(s). (The map widgets themselves live in ui.R and are
   # never rebuilt - see the note there.)
-  output$explorer_title1 <- renderUI(tags$strong(var_label(if (is_split()) "edf_dE" else single_var(), tr)))
-  output$explorer_title2 <- renderUI(tags$strong(var_label("edf_dT", tr)))
+  map_title <- function(column) tags$div(tags$strong(var_label(column, tr)), var_info(column, tr))
+  output$explorer_title1 <- renderUI(map_title(if (is_split()) "edf_dE" else single_var()))
+  output$explorer_title2 <- renderUI(map_title("edf_dT"))
 
   # Left (or only) map.
   output$explorer_map <- renderLeaflet({
@@ -157,14 +188,14 @@ server <- function(input, output, session) {
     if (is.null(row) || nrow(row) != 1 || is.na(row[[column]])) return(NULL)
     value <- row[[column]]
     if (variable %in% categorical_vars) {
-      position <- (as.integer(value) - 0.5) / 5
+      position <- (5.5 - as.integer(value)) / 5   # bar runs very high -> very low
       value_text <- deprivation_label(value, tr)
     } else {
       position <- if (diff(range_values) == 0) 0.5 else (value - range_values[1]) / diff(range_values)
       value_text <- format_value(variable, value, lang)
     }
     tags$span(class = "legend-marker", title = paste0(var_label(column, tr), ": ", value_text),
-              style = sprintf("left: %.2f%%; background: %s;", 100 * min(max(position, 0), 1), highlight_color))
+              style = sprintf("left: %.2f%%; background: %s;", 100 * min(max(position, 0), 1), select_color))
   }
 
   output$explorer_legend <- renderUI({
@@ -176,20 +207,15 @@ server <- function(input, output, session) {
     title <- if (is_split()) tr("legend_split_title") else var_label(single_var(), tr)
 
     range_values <- range(values, na.rm = TRUE)
-    colors <- risk_colors(variable, values)(seq(range_values[1], range_values[2], length.out = 8))
-    tick_values <- seq(range_values[1], range_values[2], length.out = 5)
     # Split view: one line per map (both share this scale).
     marker_columns <- if (is_split()) c("edf_dE", "edf_dT") else single_var()
 
     tags$div(
       style = "max-width: 480px; flex-shrink: 0; margin-top: 4px;",
       tags$div(class = "small fw-bold", title),
-      tags$div(class = "legend-bar",
-               style = sprintf("height: 12px; border-radius: 2px; background: linear-gradient(to right, %s);",
-                               paste(colors, collapse = ", ")),
-               lapply(marker_columns, function(column) value_marker(variable, range_values, column))),
-      tags$div(class = "d-flex justify-content-between small text-muted",
-               lapply(tick_values, function(x) tags$span(format_value(variable, x, lang))))
+      class_legend(class_colors(variable), break_labels(variable, values, lang, units = "all"),
+                   lapply(marker_columns, function(column) value_marker(variable, range_values, column)),
+                   height = 12, label_class = "small text-muted")
     )
   })
 
@@ -197,6 +223,7 @@ server <- function(input, output, session) {
   selected_zone_id   <- reactiveVal(NULL)  # L2_5LOCALID of the selected health polygon
   selected_barrio_id <- reactiveVal(NULL)  # barrio under the last click
   hovered_barrio_id  <- reactiveVal(NULL)  # barrio under the mouse right now
+  selected_via_curve <- reactiveVal(FALSE) # TRUE when the selection came from clicking a curve
 
   # Given a clicked map position, find the barrio under it and select the
   # health polygon that covers most of that barrio (majority_health_id, from
@@ -218,10 +245,12 @@ server <- function(input, output, session) {
     }
 
     # Clicking the same barrio / health polygon again clears the selection.
-    if (identical(new_zone, selected_zone_id()) && identical(new_barrio, selected_barrio_id())) {
+    same_barrio <- if (is.null(new_barrio)) is.null(selected_barrio_id()) else new_barrio %in% selected_barrio_id()
+    if (identical(new_zone, selected_zone_id()) && same_barrio) {
       new_zone <- NULL
       new_barrio <- NULL
     }
+    selected_via_curve(FALSE)
     selected_zone_id(new_zone)
     selected_barrio_id(new_barrio)
   }
@@ -258,10 +287,84 @@ server <- function(input, output, session) {
     selected_barrio_id(NULL)
   })
 
+  # ---- Optional neighborhood dropdown (under Health outcome). Choosing one selects it (as a
+  # click does) and zooms to it.
+  observeEvent(input$city, {
+    names <- sort(unique(city_barrios()$barrio_name))
+    updateSelectizeInput(session, "zoom_barrio", choices = c("", names), selected = "")
+  })
+
+  # Name of the selected neighborhood, "" if none.
+  selected_name <- function() {
+    if (selected_via_curve()) return("")   # a curve click leaves the box empty
+    barrios <- city_barrios()
+    name <- barrios$barrio_name[match(selected_barrio_id()[1], barrios$barrio_id)]
+    if (length(name) == 1 && !is.na(name)) name else ""
+  }
+
+  # Name(s) of the selected area for titles: up to three neighborhood names
+  # (a curve click selects every neighborhood of that health polygon), or NA.
+  selected_label <- function() {
+    barrios <- city_barrios()
+    names <- unique(barrios$barrio_name[match(selected_barrio_id(), barrios$barrio_id)])
+    names <- names[!is.na(names)]
+    if (length(names) == 0) return(NA_character_)
+    paste0(paste(utils::head(names, 3), collapse = ", "), if (length(names) > 3) ", \u2026" else "")
+  }
+
+  # Clicking a curve selects that health polygon, like clicking a barrio on a
+  # map (clicking the same curve again clears it).
+  observeEvent(input$curve_click, {
+    near <- nearPoints(city_curves() |> filter(L2_5LOCALID != "city"), input$curve_click,
+                       xvar = "temperature", yvar = "rr", threshold = 8, maxpoints = 1)
+    if (nrow(near) != 1) return()
+    zone <- near$L2_5LOCALID
+    if (identical(as.character(selected_zone_id()), as.character(zone))) {
+      selected_zone_id(NULL)
+      selected_barrio_id(NULL)
+      return()
+    }
+    barrios <- city_barrios()
+    selected_via_curve(TRUE)
+    selected_zone_id(zone)
+    selected_barrio_id(barrios$barrio_id[which(barrios$majority_health_id == zone)])
+  })
+
+  observeEvent(input$zoom_barrio, {
+    name <- input$zoom_barrio
+    if (identical(name, selected_name())) return()   # the box just following a map click
+    if (!nzchar(name)) {   # box cleared (its x): deselect and zoom back out to the whole city
+      selected_zone_id(NULL)
+      selected_barrio_id(NULL)
+      city <- st_bbox(filtered_data())
+      leafletProxy("explorer_map") |>
+        fitBounds(city[["xmin"]], city[["ymin"]], city[["xmax"]], city[["ymax"]])
+      return()
+    }
+    hit <- city_barrios() |> filter(barrio_name == name)
+    req(nrow(hit) > 0)
+    selected_via_curve(FALSE)
+    selected_zone_id(hit$majority_health_id[1])
+    selected_barrio_id(hit$barrio_id)
+    bounds <- st_bbox(hit)
+    # the second split map and the small maps follow this one
+    leafletProxy("explorer_map") |>
+      fitBounds(bounds[["xmin"]], bounds[["ymin"]], bounds[["xmax"]], bounds[["ymax"]], options = list(maxZoom = 15))
+  }, ignoreInit = TRUE)
+
+  # Show a clicked neighborhood in the search box, and empty it when cleared.
+  observeEvent(list(selected_barrio_id(), selected_via_curve()), {
+    name <- selected_name()
+    if (!identical(name, input$zoom_barrio)) updateSelectizeInput(session, "zoom_barrio", selected = name)
+  }, ignoreNULL = FALSE, ignoreInit = TRUE)
+
   # The barrio to outline on the small maps: the clicked one, which stays put
   # until another barrio is clicked or the selection is cleared. With nothing
   # selected, the hovered one. (debounce = wait 100 ms so the small maps don't
   # redraw on every pixel of mouse movement.)
+  # Blue when it is the clicked barrio, black when only hovered.
+  outline_color <- function() if (is.null(selected_barrio_id())) hover_color else select_color
+
   highlighted_barrio_id <- debounce(reactive({
     selected <- selected_barrio_id()
     if (!is.null(selected)) selected else hovered_barrio_id()
@@ -296,7 +399,67 @@ server <- function(input, output, session) {
     for (map_id in c("explorer_map", "explorer_map2")) {
       proxy <- leafletProxy(map_id) |> clearGroup("selected_outline")
       if (nrow(highlight) > 0) {
-        proxy |> add_highlight_outline(highlight, group = "selected_outline", pane = "pane_highlight")
+        proxy |> add_highlight_outline(highlight, group = "selected_outline", pane = "pane_highlight", color = select_color)
+      }
+    }
+  })
+
+  # ---- Hover linking between the maps and the curve chart. Hovering never
+  # changes the clicked selection.
+  #   barrio on a map  -> the curve of its health polygon is highlighted
+  #   curve on a chart -> that health polygon is outlined on the maps
+  # (The health polygon itself is outlined, not barrios: a few polygons are not
+  # the majority polygon of any barrio.)
+  city_curves <- reactive({
+    req(input$city, input$age_group)
+    curves_df |> filter(city == input$city, age_group == input$age_group)
+  })
+
+  # Health polygon whose curve is under the mouse on the chart, or NULL.
+  # Shiny resets input$curve_hover to NULL every time the chart is redrawn
+  # (which highlighting does), so NULL is ignored here; leaving the chart is
+  # reported separately by the script in ui.R (input$curve_leave).
+  curve_hover_id <- reactiveVal(NULL)
+  observeEvent(input$curve_hover, {
+    near <- nearPoints(city_curves() |> filter(L2_5LOCALID != "city"), input$curve_hover,
+                       xvar = "temperature", yvar = "rr", threshold = 8, maxpoints = 1)
+    curve_hover_id(if (nrow(near) == 1) near$L2_5LOCALID else NULL)
+  })
+  observeEvent(input$curve_leave, curve_hover_id(NULL))
+  observeEvent(filtered_data(), curve_hover_id(NULL))
+
+  # The curve to highlight for whatever is hovered (chart first, then map).
+  hovered_zone_id <- debounce(reactive({
+    if (!is.null(curve_hover_id())) return(curve_hover_id())
+    barrios <- city_barrios()
+    zone <- barrios$majority_health_id[match(hovered_barrio_id(), barrios$barrio_id)]
+    if (length(zone) == 1 && !is.na(zone)) as.character(zone) else NULL
+  }), 100)
+
+  # Its name in the chart legend: the hovered barrio, or (when hovering a
+  # curve) the barrios that take their data from that health polygon.
+  hovered_name <- function(zone) {
+    barrios <- city_barrios()
+    if (is.null(curve_hover_id())) {
+      name <- barrios$barrio_name[match(hovered_barrio_id(), barrios$barrio_id)]
+      if (length(name) == 1 && !is.na(name)) return(name)
+    }
+    names <- barrios$barrio_name[which(barrios$majority_health_id == zone)]
+    if (length(names) == 0) return(tr("curve_hovered_area"))
+    paste0(paste(utils::head(names, 3), collapse = ", "), if (length(names) > 3) ", …" else "")
+  }
+
+  # Outline the health polygon of the hovered curve on every map.
+  observe({
+    zone <- curve_hover_id()
+    area <- if (is.null(zone)) NULL else filtered_data() |> filter(L2_5LOCALID == zone)
+    for (id in c("explorer_map", "explorer_map2", names(mini_map_ids))) {
+      proxy <- leafletProxy(id) |> clearGroup("curve_hover")
+      if (!is.null(area) && nrow(area) > 0) {
+        main <- id %in% c("explorer_map", "explorer_map2")
+        proxy |> add_highlight_outline(area, group = "curve_hover", weight = if (main) 2.5 else 2,
+                                       pane = if (main) "pane_highlight" else "overlayPane",
+                                       color = hover_color)
       }
     }
   })
@@ -306,8 +469,7 @@ server <- function(input, output, session) {
   # city-average curve, blue + shaded 95% interval = the selected polygon.
   city_curve_color <- "#404040"   # dark grey
   output$rr_curve <- renderPlot({
-    req(input$city, input$age_group)
-    curves <- curves_df |> filter(city == input$city, age_group == input$age_group)
+    curves <- city_curves()
     req(nrow(curves) > 0)
 
     polygon_curves <- curves |> filter(L2_5LOCALID != "city")
@@ -334,13 +496,23 @@ server <- function(input, output, session) {
       geom_line(color = "grey70", alpha = 0.5, linewidth = 0.3) +
       geom_line(data = city_curve, color = city_curve_color, linewidth = 1.2)
 
+    # The hovered curve: thinner than the selected one, with a dark casing like
+    # the outline on the maps.
+    hovered_id <- hovered_zone_id()
+    if (!is.null(hovered_id) && !identical(hovered_id, selected_id)) {
+      hovered_curve <- polygon_curves |> filter(L2_5LOCALID == hovered_id)
+      p <- p +
+        geom_line(data = hovered_curve, color = "white", linewidth = 2) +
+        geom_line(data = hovered_curve, color = hover_color, linewidth = 1.1)
+    }
+
     # The selected curve is added last so it sits on top of everything.
     if (length(selected_id) == 1) {
       selected_curve <- polygon_curves |> filter(L2_5LOCALID == selected_id)
       p <- p +
         geom_ribbon(data = selected_curve, aes(x = temperature, ymin = rr_lci, ymax = rr_uci), inherit.aes = FALSE,
-                    fill = highlight_color, alpha = 0.1) +   # 90% transparent
-        geom_line(data = selected_curve, color = highlight_color, linewidth = 1.6)
+                    fill = select_color, alpha = 0.1) +
+        geom_line(data = selected_curve, color = select_color, linewidth = 1.6)
     }
 
     # Keep the y-axis fitted to the curves themselves (a wide interval band is
@@ -373,17 +545,25 @@ server <- function(input, output, session) {
     selected_items <- NULL
     if (!is.null(selected_zone_id())) {
       barrios <- city_barrios()
-      name <- barrios$barrio_name[match(selected_barrio_id(), barrios$barrio_id)]
-      if (length(name) == 0 || is.na(name)) name <- tr("curve_selected_area")
+      name <- selected_label()
+      if (is.na(name)) name <- tr("curve_selected_area")
       selected_items <- list(
-        legend_item(highlight_color, 3, tags$strong(name)),
+        legend_item(select_color, 3, tags$strong(name)),
         # the shaded band: a taller swatch in the band's colour and opacity
-        legend_item(scales::alpha(highlight_color, 0.25), 10, tr("curve_ci"))
+        legend_item(scales::alpha(select_color, 0.25), 10, tr("curve_ci"))
       )
+    }
+    hovered_item <- NULL
+    zone <- hovered_zone_id()
+    if (!is.null(zone) && !identical(zone, as.character(selected_zone_id()))) {
+      swatch <- sprintf("%s; border-top: 1px solid %s; border-bottom: 1px solid %s",
+                        hover_color, "white", "white")
+      hovered_item <- legend_item(swatch, 4, tags$em(hovered_name(zone)))
     }
     tags$div(
       class = "small",
       selected_items,
+      hovered_item,
       legend_item(city_curve_color, 3, tr("curve_city_average")),
       legend_item("#b3b3b3", 1, tr("curve_neighborhoods"))
     )
@@ -394,8 +574,8 @@ server <- function(input, output, session) {
   output$explorer_detail_title <- renderUI({
     if (is.null(selected_zone_id())) return(tr("detail_city_wide"))
     barrios <- city_barrios()
-    name <- barrios$barrio_name[match(selected_barrio_id(), barrios$barrio_id)]
-    if (length(name) == 0 || is.na(name)) name <- tr("detail_no_barrio")
+    name <- selected_label()
+    if (is.na(name)) name <- tr("detail_no_barrio")
     # the name with a "Clear selection" link right next to it, and a note on
     # what the bracketed numbers below are compared to
     tags$div(
@@ -420,7 +600,7 @@ server <- function(input, output, session) {
       list(column = "population_density", scale = 1, digits = 0, unit = "/ha"),
       list(column = "perc_informal",      scale = 1, digits = 1, unit = "%"),
       list(column = "perc_imperv",        scale = 1, digits = 1, unit = "%"),
-      list(column = "perc_tree",          scale = 1, digits = 1, unit = "%")
+      list(column = "perc_no_tree",       scale = 1, digits = 1, unit = "%")
     )
 
     format_number <- function(x, line) paste0(format_num(x * line$scale, line$digits, lang), line$unit)
@@ -464,30 +644,22 @@ server <- function(input, output, session) {
   # only swaps a highlight outline on top (see the observer below), which is fast
   # and doesn't redraw the maps.
   mini_map_ids <- c(mini_map_temp = "mean_temp", mini_map_deprivation = "deprivation_group",
-                    mini_map_imperv = "perc_imperv", mini_map_tree = "perc_tree",
+                    mini_map_imperv = "perc_imperv", mini_map_tree = "perc_no_tree",
                     mini_map_informal = "perc_informal", mini_map_density = "population_density")
 
-  # A small horizontal legend shown BELOW each map. Values run low -> high from
-  # left to right; the darkest colour is always the highest-risk end (so for
-  # tree cover the dark end is on the left, at the low values).
+  # A small horizontal legend shown BELOW each map: 5 classes, values low ->
+  # high from left to right (see the colour notes in global.R).
   mini_legend <- function(variable, values) {
     range_values <- NULL
     if (variable %in% categorical_vars) {
-      colors <- risk_colors(variable)(deprivation_levels)   # low -> high
-      stops <- paste(sprintf("%s %d%% %d%%", colors, (0:4) * 20, (1:5) * 20), collapse = ", ")
-      low_label <- deprivation_label(1, tr); high_label <- deprivation_label(5, tr)
+      labels <- c(deprivation_label(5, tr), deprivation_label(1, tr))   # very low on the right
     } else {
       range_values <- range(values, na.rm = TRUE)
-      steps <- seq(range_values[1], range_values[2], length.out = 6)
-      stops <- paste(risk_colors(variable, values)(steps), collapse = ", ")
-      low_label <- format_value(variable, steps[1], lang); high_label <- format_value(variable, steps[6], lang)
+      labels <- break_labels(variable, values, lang, units = "none")   # unit is in the card title
     }
     tags$div(
-      class = "small", style = "flex-shrink: 0; padding: 0 0 1px;",
-      tags$div(class = "legend-bar",
-               style = sprintf("height: 10px; border-radius: 2px; background: linear-gradient(to right, %s);", stops),
-               value_marker(variable, range_values)),
-      tags$div(class = "d-flex justify-content-between text-muted", style = "line-height: 1.1;", tags$span(low_label), tags$span(high_label))
+      class = "mini-legend", style = "flex-shrink: 0; padding: 0 0 1px;",
+      class_legend(legend_colors(variable), labels, value_marker(variable, range_values))
     )
   }
 
@@ -517,6 +689,7 @@ server <- function(input, output, session) {
           var map = this;
           var bounds = [[b[1], b[0]], [b[3], b[2]]];
           function refit() {
+            if (!map._mapPane) return;   // this map was replaced by a redraw
             map.invalidateSize(false);
             map.fitBounds(bounds, {animate: false});
             if (map._afterRefit) map._afterRefit();   // linked zoom: re-apply the main map's zoom
@@ -528,7 +701,7 @@ server <- function(input, output, session) {
       ", data = unname(as.numeric(bounds)))
 
     if (nrow(highlight) > 0) {
-      map <- map |> add_highlight_outline(highlight, group = "highlight", weight = 1.5)
+      map <- map |> add_highlight_outline(highlight, group = "highlight", weight = 1.5, color = outline_color())
     }
     map
   }
@@ -549,7 +722,7 @@ server <- function(input, output, session) {
     for (id in names(mini_map_ids)) {
       proxy <- leafletProxy(id) |> clearGroup("highlight")
       if (nrow(highlight) > 0) {
-        proxy |> add_highlight_outline(highlight, group = "highlight", weight = 1.5)
+        proxy |> add_highlight_outline(highlight, group = "highlight", weight = 1.5, color = outline_color())
       }
     }
   })
@@ -655,21 +828,11 @@ server <- function(input, output, session) {
       if (id == "barrio_outlines") return(NULL)   # outlines have no colour scale
 
       if (id %in% categorical_vars) {
-        colors <- layer_colors(id, NULL)(deprivation_levels)
-        stops <- paste(sprintf("%s %d%% %d%%", colors, (0:4) * 20, (1:5) * 20), collapse = ", ")
-        low_label <- deprivation_label(1, tr); high_label <- deprivation_label(5, tr)
+        labels <- c(deprivation_label(5, tr), deprivation_label(1, tr))   # very low on the right
       } else {
-        values <- health[[id]]
-        range_values <- range(values, na.rm = TRUE)
-        steps <- seq(range_values[1], range_values[2], length.out = 6)
-        stops <- paste(layer_colors(id, values)(steps), collapse = ", ")
-        low_label <- format_value(id, steps[1], lang); high_label <- format_value(id, steps[6], lang)
+        labels <- break_labels(id, health[[id]], lang)
       }
-      tags$div(
-        class = "dx-key",
-        tags$div(style = sprintf("height: 8px; border-radius: 4px; background: linear-gradient(to right, %s);", stops)),
-        tags$div(class = "d-flex justify-content-between text-muted", tags$span(low_label), tags$span(high_label))
-      )
+      tags$div(class = "dx-key", class_legend(legend_colors(id), labels, height = 8))
     }
 
     rows <- lapply(order, function(id) {
@@ -678,6 +841,7 @@ server <- function(input, output, session) {
         tags$span(class = "dx-handle", title = tr("dx_drag"), "⠿"),
         tags$div(class = "dx-name", title = layer_label(id),
                  checkboxInput(paste0("show_", id), layer_label(id), value = isTRUE(show[[id]]))),
+        if (id != "barrio_outlines") var_info(id, tr),
         if (id != "barrio_outlines") actionLink(paste0("hist_", id), icon("chart-column"), class = "dx-hist", title = tr("dx_hist_tooltip")),
         tags$span(class = "dx-toggle", title = tr("dx_toggle_tooltip"),
                   onclick = "this.closest('.dx-row').classList.toggle('open')", "▸"),
@@ -706,12 +870,12 @@ server <- function(input, output, session) {
 
     if (variable %in% categorical_vars) {
       counts <- as.data.frame(table(values), stringsAsFactors = FALSE)
-      p <- ggplot(counts, aes(x = values, y = Freq)) + geom_col(fill = "#8c2981") +
-        scale_x_discrete(labels = function(x) deprivation_label(x, tr)) +
+      p <- ggplot(counts, aes(x = values, y = Freq)) + geom_col(fill = var_palette(variable)[4]) +
+        scale_x_discrete(limits = rev(deprivation_levels), labels = function(x) deprivation_label(x, tr)) +
         labs(x = NULL, y = tr("hist_y"))
     } else {
       p <- ggplot(data.frame(x = values), aes(x = x)) +
-        geom_histogram(bins = 20, fill = "#8c2981", color = "white", na.rm = TRUE) +
+        geom_histogram(bins = 20, fill = var_palette(variable)[4], color = "white", na.rm = TRUE) +
         scale_x_continuous(labels = function(x) format_value(variable, x, lang)) +
         labs(x = NULL, y = tr("hist_y"))
     }
