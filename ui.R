@@ -43,11 +43,7 @@ map_card <- function(tr) card(
     id = "explorer_maps",
     tags$div(
       tags$div(class = "map-head",
-        uiOutput("explorer_title1"),
-        # Choices (the city's neighborhoods) are filled in by server.R
-        tags$div(class = "barrio-zoom",
-          selectizeInput("zoom_barrio", NULL, choices = NULL, width = "100%",
-                         options = list(placeholder = tr("zoom_barrio_placeholder"), plugins = list("clear_button"))))
+        uiOutput("explorer_title1")
       ),
       leafletOutput("explorer_map", height = 480)
     ),
@@ -98,7 +94,10 @@ vulnerability_panel <- function(tr) {
       tags$div(
         selectInput("city", tr("label_city"), choices = cities, selected = cities[1]),
         uiOutput("age_group_ui"),
-        selectInput("edf_view", tr("label_health_outcome"), choices = edf_view_choices, selected = "total")
+        selectInput("edf_view", tr("label_health_outcome"), choices = edf_view_choices, selected = "total"),
+        # Optional. Choices (the city's neighborhoods) are filled in by server.R
+        selectizeInput("zoom_barrio", tr("label_zoom_barrio"), choices = NULL,
+                       options = list(placeholder = tr("zoom_barrio_placeholder"), plugins = list("clear_button")))
       ),
       curve_card(tr),
       detail_card
@@ -257,13 +256,9 @@ ui <- function(request) {
       /* Don't fade the curve chart and its legend while a hover redraws them */
       #rr_curve.recalculating, #rr_legend.recalculating { opacity: 1; }
 
-      /* Map title with the neighborhood search beside it (below it when there
-         isn't room). The two maps share title / map rows, so split maps stay level. */
+      /* The two maps share title / map rows, so split maps stay level. */
       #explorer_maps > div { display: grid; grid-template-rows: subgrid; grid-row: span 2; }
-      .map-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 40px; }
-      .barrio-zoom { flex: 1 1 190px; max-width: 240px; margin-left: auto; font-size: 13px; }
-      .barrio-zoom .shiny-input-container { margin: 0; }
-      .barrio-zoom .selectize-dropdown { z-index: 1100; }   /* above the map buttons */
+      .map-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 
       /* Less padding around the main map's legend */
       .map-card .card-body { gap: 0.15rem; padding-bottom: 0.5rem; }

@@ -285,7 +285,7 @@ server <- function(input, output, session) {
     selected_barrio_id(NULL)
   })
 
-  # ---- Neighborhood search beside the map title. Choosing one selects it (as a
+  # ---- Optional neighborhood dropdown (under Health outcome). Choosing one selects it (as a
   # click does) and zooms to it.
   observeEvent(input$city, {
     names <- sort(unique(city_barrios()$barrio_name))

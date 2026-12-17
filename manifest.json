@@ -2494,16 +2494,16 @@
       "checksum": "d152633a576d3af998e2d9ba0bf68180"
     },
     "data/translations.xlsx": {
-      "checksum": "3bddc4ccbad1ef6773873f77b0154d39"
+      "checksum": "87c52ad546648c565d464fe7b8d931ca"
     },
     "global.R": {
       "checksum": "8353063e777321a51a5da6c47cbfe6ef"
     },
     "server.R": {
-      "checksum": "8730856bcc51412627dc36c9512f4bd6"
+      "checksum": "9adc54039780a36c385bbc771fbc9899"
     },
     "ui.R": {
-      "checksum": "8bf4efed7abdaa8070a7b4d061c95b4c"
+      "checksum": "84b5707885a0c5c403420021386fae30"
     },
     "www/Sortable.min.js": {
       "checksum": "2205f234f6d77f03da6f8b5f808800e7"
