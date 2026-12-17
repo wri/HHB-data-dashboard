@@ -304,6 +304,23 @@ ui <- function(request) {
           if (maps) maps.classList.toggle('split', e.value === 'split');
         }
       });
+      // The six small-map card titles are all the same height: if one needs two
+      // lines they all get two. Re-measured whenever the grid changes width.
+      function equalizeMiniHeaders() {
+        var headers = Array.from(document.querySelectorAll('.ref-grid .card-header'));
+        if (!headers.length) return;
+        headers.forEach(function(h) { h.style.minHeight = ''; });
+        var tallest = Math.max.apply(null, headers.map(function(h) { return h.offsetHeight; }));
+        headers.forEach(function(h) { h.style.minHeight = tallest + 'px'; });
+      }
+      $(document).on('shiny:connected', function() {
+        var grid = document.querySelector('.ref-grid');
+        if (grid && window.ResizeObserver) new ResizeObserver(equalizeMiniHeaders).observe(grid);
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(equalizeMiniHeaders);
+        equalizeMiniHeaders();
+      });
+      window.addEventListener('resize', equalizeMiniHeaders);
+      $(document).on('shown.bs.tab', equalizeMiniHeaders);   // the grid has no size while its tab is hidden
       // Curve hover highlighting is cleared when the mouse leaves the chart.
       $(document).on('mouseleave', '#rr_curve', function() {
         Shiny.setInputValue('curve_leave', true, {priority: 'event'});
