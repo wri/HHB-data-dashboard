@@ -86,7 +86,8 @@ reference_cards <- function(tr) list(
 vulnerability_panel <- function(tr) {
   # What the main map(s) show: one map (total or disparity) or the two-map split.
   edf_view_choices <- setNames(c("total", "disparity", "split"),
-                               c(tr("view_total"), tr("view_disparity"), tr("view_split")))
+                               # a zero-width space after "/" lets long names wrap there
+                               gsub("/", "/\u200b", c(tr("view_total"), tr("view_disparity"), tr("view_split")), fixed = TRUE))
   nav_panel(
     tr("tab_mapping"), value = "mapping",
     layout_columns(
@@ -252,6 +253,11 @@ ui <- function(request) {
       /* (i) definition buttons */
       .info-btn { border: 0; background: none; padding: 0 0 0 4px; color: inherit; opacity: 0.75; line-height: 1; }
       .info-btn:hover, .info-btn:focus-visible { opacity: 1; }
+
+      /* Long dropdown choices wrap inside the box instead of running past it */
+      .selectize-input .item, .selectize-dropdown .option { white-space: normal; overflow-wrap: break-word; }
+      .selectize-control.single .selectize-input { padding-right: 28px !important; }   /* room for the arrow */
+      .selectize-control.single .selectize-input > input { max-width: 100%; }
 
       /* Don't fade the curve chart and its legend while a hover redraws them */
       #rr_curve.recalculating, #rr_legend.recalculating { opacity: 1; }
