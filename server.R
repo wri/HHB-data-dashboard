@@ -362,8 +362,8 @@ server <- function(input, output, session) {
   # until another barrio is clicked or the selection is cleared. With nothing
   # selected, the hovered one. (debounce = wait 100 ms so the small maps don't
   # redraw on every pixel of mouse movement.)
-  # Yellow when it is the clicked barrio, sky blue when only hovered.
-  outline_color <- function() if (is.null(selected_barrio_id())) highlight_color else select_color
+  # Blue when it is the clicked barrio, black when only hovered.
+  outline_color <- function() if (is.null(selected_barrio_id())) hover_color else select_color
 
   highlighted_barrio_id <- debounce(reactive({
     selected <- selected_barrio_id()
@@ -458,7 +458,8 @@ server <- function(input, output, session) {
       if (!is.null(area) && nrow(area) > 0) {
         main <- id %in% c("explorer_map", "explorer_map2")
         proxy |> add_highlight_outline(area, group = "curve_hover", weight = if (main) 2.5 else 2,
-                                       pane = if (main) "pane_highlight" else "overlayPane")
+                                       pane = if (main) "pane_highlight" else "overlayPane",
+                                       color = hover_color)
       }
     }
   })
@@ -501,8 +502,8 @@ server <- function(input, output, session) {
     if (!is.null(hovered_id) && !identical(hovered_id, selected_id)) {
       hovered_curve <- polygon_curves |> filter(L2_5LOCALID == hovered_id)
       p <- p +
-        geom_line(data = hovered_curve, color = highlight_casing, linewidth = 1.9) +
-        geom_line(data = hovered_curve, color = highlight_color, linewidth = 1)
+        geom_line(data = hovered_curve, color = "white", linewidth = 2) +
+        geom_line(data = hovered_curve, color = hover_color, linewidth = 1.1)
     }
 
     # The selected curve is added last so it sits on top of everything.
@@ -510,8 +511,7 @@ server <- function(input, output, session) {
       selected_curve <- polygon_curves |> filter(L2_5LOCALID == selected_id)
       p <- p +
         geom_ribbon(data = selected_curve, aes(x = temperature, ymin = rr_lci, ymax = rr_uci), inherit.aes = FALSE,
-                    fill = select_color, alpha = 0.25) +
-        geom_line(data = selected_curve, color = highlight_casing, linewidth = 2.4) +
+                    fill = select_color, alpha = 0.1) +
         geom_line(data = selected_curve, color = select_color, linewidth = 1.6)
     }
 
@@ -550,14 +550,14 @@ server <- function(input, output, session) {
       selected_items <- list(
         legend_item(select_color, 3, tags$strong(name)),
         # the shaded band: a taller swatch in the band's colour and opacity
-        legend_item(scales::alpha(select_color, 0.4), 10, tr("curve_ci"))
+        legend_item(scales::alpha(select_color, 0.25), 10, tr("curve_ci"))
       )
     }
     hovered_item <- NULL
     zone <- hovered_zone_id()
     if (!is.null(zone) && !identical(zone, as.character(selected_zone_id()))) {
       swatch <- sprintf("%s; border-top: 1px solid %s; border-bottom: 1px solid %s",
-                        highlight_color, highlight_casing, highlight_casing)
+                        hover_color, "white", "white")
       hovered_item <- legend_item(swatch, 4, tags$em(hovered_name(zone)))
     }
     tags$div(

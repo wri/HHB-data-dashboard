@@ -135,9 +135,9 @@ layer_vars <- c("edf", "edf_disparity", "edf_dT", "edf_dE", "mean_temp", "rr99",
 # the light basemaps.
 highlight_color  <- "#56b4e9"   # sky blue
 highlight_casing <- "#111111"   # near-black
-# The clicked / selected barrio and curve are yellow instead, so a selection
-# never looks like a hover.
-select_color     <- "#ffd400"   # yellow
+# Selected (clicked) = sky blue; hovered = black.
+select_color     <- highlight_color
+hover_color      <- "#111111"   # black
 
 # Draw a highlight outline (thin casing + blue line) for the given barrios.
 add_highlight_outline <- function(map, data, group, pane = "overlayPane", weight = 2, color = highlight_color) {
